@@ -397,6 +397,10 @@ static int R_CheckDlightSurface(msurface_t* surf, int dlightBits)
 		{
 			return ((srfGridMesh_t*)surf->data)->dlightMap[tr.smpFrame];
 		}
+		else if (*surf->data == SF_TRIANGLES)
+		{
+			return ((srfTriangles_t*)surf->data)->dlightBits[tr.smpFrame] != 0;
+		}
 	}
 	else
 	{
@@ -409,6 +413,10 @@ static int R_CheckDlightSurface(msurface_t* surf, int dlightBits)
 		{
 			((srfGridMesh_t*)surf->data)->dlightMap[tr.smpFrame] = 0;
 			((srfGridMesh_t*)surf->data)->dlightBits[tr.smpFrame] = 0;
+		}
+		else if (*surf->data == SF_TRIANGLES)
+		{
+			((srfTriangles_t*)surf->data)->dlightBits[tr.smpFrame] = 0;
 		}
 	}
 
