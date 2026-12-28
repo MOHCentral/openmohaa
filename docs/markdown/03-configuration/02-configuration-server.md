@@ -143,6 +143,18 @@ Limits the amount of text a player can type.
 - `0` (the default): There is no delay between commands
 - `1`: Player will have to wait 1 second before typing a new command
 
+### `sv_fps`
+
+The server simulates 20 frames per second by default. Each frame has a 50 ms budget.
+At 40 Hz that budget falls to 25 ms. A client with `snaps 20` still requests only 20 updates
+per second. The server uses whole milliseconds for frames, so rates such as 30 Hz can give
+uneven update intervals.
+
+Use a matching engine and game module for 40 Hz trials. The game module scales vehicle
+damping and damage feedback and preserves the 20 Hz weapon cooldown steps. The engine
+keeps the visibility prediction window at 150 ms. Check custom scripts, triggers and movement
+on each map before changing a public server.
+
 ### `sv_invulnerabletime`
 
 Time in seconds at which a player is invulnerable after spawning. `0` means no invulnerability.
@@ -172,7 +184,10 @@ Maximum ping to allow clients to join with. `0` no maximum (the default).
 
 ### `sv_maxRate`
 
-Maximum rate. `0` is unlimited (the default)
+Maximum data rate in bytes per second per client. The default `0` removes the server cap.
+A higher cap helps only when a client requests a higher `rate`. It can increase total traffic.
+A large snapshot may span several packets. While a fragment is queued or the previous packet
+still consumes the client's rate budget, the server can defer the next snapshot.
 
 ### `sv_minPing`
 
@@ -214,3 +229,56 @@ Set the interval between spawns on team games.
 ### `timelimit`
 
 This sets the elapsed time at which the game ends, in minutes. The winner being the player with the highest score at that time. Defaults to `0`.
+
+## Testing server performance
+
+The source directory `examples/server` contains three optional profiles. Copy one into the
+active game directory, such as `main` or `mainta`, then run `exec standard.cfg` or the
+corresponding filename after other rate settings and before loading the map.
+
+| Profile | Simulation | Cap per client | Suggested client settings for a test |
+|---|---:|---:|---|
+| `standard.cfg` | 20 Hz | 25000 B/s | `snaps 20`, `rate 25000` |
+| `large-snapshots.cfg` | 20 Hz | 50000 B/s | `snaps 20`, `rate 50000` |
+| `experimental-40hz.cfg` | 40 Hz | 50000 B/s | `snaps 40`, `rate 50000` |
+
+All three keep `sv_minRate 0` so clients can request less bandwidth. They leave visibility
+filtering off. To measure it separately, try `sv_netoptimize 1` with `g_netoptimize 1` on a
+private server. Check bandwidth, CPU use, corner visibility, sound and spectators with moving
+players. Restore `sv_netoptimize 0` after the test.
+
+### Measuring a match
+
+1. Load a map, let navigation finish and connect the test clients. Keep the map, roster and
+   client settings the same when comparing server caps.
+2. Run `sv_perf reset` at the server console. This starts a new sample. Timing is off by default.
+3. After a representative period of play, run `sv_perf` to print the cumulative results.
+4. Run `sv_perf stop` when finished. Map restarts and changes to `sv_fps` end the sample.
+
+The `game` row times individual simulation steps. The `send` row times each pass over the
+client list. Each row gives the count, mean, maximum and a histogram in milliseconds. Each
+sample appears in one bucket. A slow frame can require several game steps before one send pass.
+
+The network counters cover all active IP clients. `snapshots` counts snapshots prepared for
+transmission. `rate_delays` and `queue_delays` count opportunities skipped because of rate
+limits or pending transmissions. With one network client, divide snapshots by elapsed seconds
+to estimate its update rate. A bot occupies a slot without receiving a network stream. Measure
+packet loss and round-trip time separately on the client.
+
+For a short weapon check, set `g_showweaponfire 1` and record the time between successive shots
+in a continuous burst. The stock Allied Assault BAR should fire every 150 ms and the Thompson
+every 100 ms at both 20 and 40 Hz. Set `g_showweaponfire 0` afterwards to stop the log output.
+
+### Running the local checks
+
+Run this Linux example from the repository root. Set `BUILD` to the release binary directory
+and `DATA` to your stock game directory.
+
+```sh
+python3 tests/server_performance.py --server "$BUILD/omohaaded" --game "$BUILD/game.so" --data "$DATA"
+```
+
+Use `game.dylib` on macOS. Add `--spearhead` for a data directory containing both `main` and
+`mainta`. The test uses a temporary home and disables networking. It checks all three profiles,
+the profiler controls, map restart behavior, the empty-client counters and recovery from an
+invalid tick rate.
