@@ -3440,30 +3440,40 @@ void	R_SkinList_f( void ) {
 //
 
 image_t* R_RefreshImageFile(const char* name, imgType_t type, imgFlags_t flags) {
+	char imagename[MAX_QPATH];
 	image_t* image;
 	long hash;
+	int i;
 
 	if (!name) {
 		return NULL;
 	}
 
-	hash = generateHashValue(name);
+	Q_strncpyz(imagename, name, sizeof(imagename));
+	hash = generateHashValue(imagename);
 	image = hashTable[hash];
 
-    if (image)
-    {
-        while (strcmp(name, image->imgName))
-        {
-            image = image->next;
+	if (image)
+	{
+		while (strcmp(imagename, image->imgName))
+		{
+			image = image->next;
 			if (!image) {
-				return R_FindImageFile(name, type, flags);
+				return R_FindImageFile(imagename, type, flags);
 			}
-        }
+		}
 
-        R_FreeImage(image);
-    }
+		R_FreeImage(image);
+		for (i = 0; i < tr.numImages; i++) {
+			if (tr.images[i] == image) {
+				tr.images[i] = tr.images[--tr.numImages];
+				tr.images[tr.numImages] = NULL;
+				break;
+			}
+		}
+	}
 
-    return R_FindImageFile(name, type, flags);
+	return R_FindImageFile(imagename, type, flags);
 }
 
 /*
