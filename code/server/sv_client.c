@@ -1275,7 +1275,8 @@ int SV_SendQueuedMessages(void)
 	{
 		cl = &svs.clients[i];
 		
-		if(cl->state)
+		// Only queued output can need a wakeup between two simulation ticks.
+		if(cl->state && (cl->netchan.unsentFragments || cl->netchan_start_queue))
 		{
 			nextFragT = SV_RateMsec(cl);
 
