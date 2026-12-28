@@ -452,7 +452,7 @@ qboolean S_LoadSound(const char *fileName, sfx_t *sfx, int streamed, qboolean fo
     }
 
     if (clc.state != CA_LOADING && !force_load) {
-        Com_Printf("**************S_LoadSound: %s\n", fileName);
+        Com_DPrintf("**************S_LoadSound: %s\n", fileName);
     }
 
     if (strstr(fileName, ".mp3")) {
