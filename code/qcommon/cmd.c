@@ -433,13 +433,13 @@ void Cmd_Alias_f( void )
 	for( i = 2; i < c; i++ )
 	{
 		s = Cmd_Argv( i );
-		strcat( cmd, s );
+		Q_strcat( cmd, sizeof( cmd ), s );
 		if( i != c - 1 ) {
-			strcat( cmd, " " );
+			Q_strcat( cmd, sizeof( cmd ), " " );
 		}
 	}
 
-	strcat( cmd, "\n" );
+	Q_strcat( cmd, sizeof( cmd ), "\n" );
 	a->value = CopyString( cmd );
 
 	// save the alias to config file
@@ -461,10 +461,15 @@ void Cmd_WriteAliases( fileHandle_t f )
 
 	for( a = cmd_alias; a != NULL; a = a->next )
 	{
+		size_t len;
+
 		Q_strncpyz( tempbuf, a->value, sizeof(tempbuf) );
 
 		// remove the line ending
-		tempbuf[ strlen( tempbuf ) - 1 ] = 0;
+		len = strlen( tempbuf );
+		if ( len > 0 && tempbuf[ len - 1 ] == '\n' ) {
+			tempbuf[ len - 1 ] = 0;
+		}
 		Com_sprintf( buffer, sizeof( buffer ), "alias %s \"%s\"\n", a->name, tempbuf );
 
 		// save the alias to file
