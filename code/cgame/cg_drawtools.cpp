@@ -1133,6 +1133,11 @@ void CG_DrawInstantMessageMenu()
         return;
     }
 
+    if ((cg_chat && !cg_chat->integer) || (voiceChat && !voiceChat->integer)) {
+        cg.iInstaMessageMenu = 0;
+        return;
+    }
+
     if (cg.iInstaMessageMenu > 0) {
         handle = cgi.R_RegisterShader(va("textures/hud/instamsg_group_%c", cg.iInstaMessageMenu + 96));
     } else {
