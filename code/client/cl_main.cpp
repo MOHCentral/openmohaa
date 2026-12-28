@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "client.h"
 #include "../server/server.h"
 #include "cl_ui.h"
+#include "cl_connectionless_print.h"
 #include "cl_connectionless_security.h"
 #include "../corepp/tiki.h"
 #include "../qcommon/cm_terrain.h"
@@ -2537,9 +2538,12 @@ void CL_ConnectionlessPacket( netadr_t from, msg_t *msg ) {
 
 	// echo request from server
 	if ( !Q_stricmp(c, "print") ) {
-		s = MSG_ReadString( msg );
-		Q_strncpyz( clc.serverMessage, s, sizeof( clc.serverMessage ) );
-		Com_Printf( "%s", s );
+		CL_ProcessConnectionlessPrint(
+			msg,
+			clc.serverMessage,
+			sizeof( clc.serverMessage ),
+			[]( const char *chunk ) { Com_Printf( "%s", chunk ); }
+		);
 		return;
 	}
 
