@@ -2340,6 +2340,12 @@ void Com_Frame( void ) {
 
         if (com_busyWait->integer || timeVal < 1)
             NET_Sleep(0);
+#ifdef DEDICATED
+        // On an empty server, keep the sockets armed until the actual deadline.
+        // Re-evaluate after a packet wakes select(), including the first join.
+        else if (com_sv_running->integer && !SV_NumClients())
+            NET_Sleep(timeVal);
+#endif
         else
             NET_Sleep(timeVal - 1);
     } while (Com_TimeVal(minMsec));

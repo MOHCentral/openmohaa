@@ -180,7 +180,13 @@ void *Z_TagMalloc( int size, int tag ) {
 #endif
 	size = PAD( size, sizeof( intptr_t ) );		// align to 32/64 bit boundary
 
-	block = ( memblock_t * )malloc( size );
+	// Hunk_Alloc and Z_Malloc require zeroed storage. Let calloc defer physical pages
+	// for large unused regions, in particular the snapshot ring.
+	block = (tag == TAG_STATIC || tag == TAG_GENERAL) ? calloc(1, size) : malloc(size);
+	if (!block) {
+		Com_Error(ERR_FATAL, "Z_TagMalloc: failed to allocate %d bytes", size);
+		return NULL;
+	}
 	block->id = ZONEID;
 	block->size = size;
 	block->next = &mem_blocks[ tag ];
@@ -408,12 +414,7 @@ void *Hunk_AllocDebug( int size, ha_pref preference, const char *label, const ch
 #else
 void *Hunk_Alloc( int size, ha_pref preference ) {
 #endif
-	void *ptr;
-
-	ptr = Z_TagMalloc( size, TAG_STATIC );
-	memset( ptr, 0, size );
-
-	return ptr;
+	return Z_TagMalloc( size, TAG_STATIC );
 }
 
 /*
@@ -511,7 +512,6 @@ void *Z_Malloc( int size ) {
 #else
 	buf = Z_TagMalloc( size, TAG_GENERAL );
 #endif
-	Com_Memset( buf, 0, size );
 
 	return buf;
 }
