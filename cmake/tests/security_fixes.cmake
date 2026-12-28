@@ -1,0 +1,4 @@
+add_executable(test_security_fixes ${CMAKE_SOURCE_DIR}/tests/security_fixes.cpp)
+target_compile_features(test_security_fixes PRIVATE cxx_std_17)
+add_test(NAME test_security_fixes COMMAND test_security_fixes)
+set_tests_properties(test_security_fixes PROPERTIES TIMEOUT 15)

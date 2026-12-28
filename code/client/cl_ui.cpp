@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/q_version.h"
 
 #include "cl_ui.h"
+#include "cl_loading_mapname.h"
 #include "cl_uigamespy.h"
 
 #include <chrono>
@@ -122,7 +123,7 @@ cvar_t        *sound_overlay;
 cvar_t        *ui_compass_scale;
 
 static intro_stage_t intro_stage;
-static char          server_mapname[64];
+static char          server_mapname[MAX_QPATH];
 static UIListCtrl   *scoreboardlist;
 static Menu         *scoreboard_menu;
 static float         scoreboard_x;
@@ -6205,6 +6206,11 @@ void UI_BeginLoad(const char *pszMapName)
 {
     str mapfile;
 
+    if (!CL_CopyLoadingMapName(server_mapname, sizeof(server_mapname), pszMapName)) {
+        Com_Error(ERR_DROP, "UI_BeginLoad: invalid map name");
+        return;
+    }
+
     if (cls.loading != LOAD_PROGRESS_FALSE) {
         if (cls.loading == LOAD_PROGRESS_SAVE) {
             UI_DeleteLoadInfo();
@@ -6216,8 +6222,6 @@ void UI_BeginLoad(const char *pszMapName)
 
     server_loading         = qtrue;
     server_loading_waiting = qfalse;
-    strcpy(server_mapname, pszMapName);
-
     // Try finding the exact menu first
     ui_sCurrentLoadingMenu = server_mapname;
     ui_pLoadingMenu        = menuManager.FindMenu(ui_sCurrentLoadingMenu);

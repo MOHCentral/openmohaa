@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //
 
 #include "gamecmds.h"
+#include "chat_format.h"
 #include "glb_local.h"
 #include "camera.h"
 #include "viewthing.h"
@@ -302,8 +303,7 @@ void G_Say(gentity_t *ent, qboolean team, qboolean arg0)
 {
     int         j;
     gentity_t  *other;
-    const char *p;
-    char        text[2048];
+    char        text[152];
 
     if (gi.Argc() < 2 && !arg0) {
         return;
@@ -318,34 +318,10 @@ void G_Say(gentity_t *ent, qboolean team, qboolean arg0)
         team = false;
     }
 
-    if (team) {
-        Com_sprintf(text, sizeof(text), "(%s): ", ent->client->pers.netname);
-    } else {
-        Com_sprintf(text, sizeof(text), "%s: ", ent->client->pers.netname);
-    }
-
-    if (arg0) {
-        strcat(text, gi.Argv(0));
-        strcat(text, " ");
-        strcat(text, gi.Args());
-    } else {
-        p = gi.Args();
-
-        if (*p == '"') {
-            p++;
-            strcat(text, p);
-            text[strlen(text) - 1] = 0;
-        } else {
-            strcat(text, p);
-        }
-    }
-
-    // don't let text be too long for malicious reasons
-    if (strlen(text) > 150) {
-        text[150] = 0;
-    }
-
-    strcat(text, "\n");
+    const char *command = arg0 ? gi.Argv(0) : nullptr;
+    const char *args = gi.Args();
+    G_FormatChatText(text, sizeof(text), ent->client->pers.netname,
+                     args, command, team, arg0);
 
     if (dedicated->integer) {
         gi.SendServerCommand(0, "print \"%s\"", text);

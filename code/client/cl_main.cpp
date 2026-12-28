@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "client.h"
 #include "../server/server.h"
 #include "cl_ui.h"
+#include "cl_connectionless_security.h"
 #include "../corepp/tiki.h"
 #include "../qcommon/cm_terrain.h"
 #include "../qcommon/localization.h"
@@ -2445,7 +2446,7 @@ void CL_ConnectionlessPacket( netadr_t from, msg_t *msg ) {
 
 	// challenge from the server we are connecting to
 	if ( !Q_stricmp(c, "challengeResponse") ) {
-		if ( clc.state != CA_CONNECTING && clc.state != CA_AUTHORIZING ) {
+		if ( !CL_AcceptChallengeResponse(clc.state, from, clc.serverAddress) ) {
 			Com_Printf( "Unwanted challenge response received.  Ignored.\n" );
 		} else {
 			// start sending challenge repsonse instead of challenge request packets
@@ -2454,8 +2455,7 @@ void CL_ConnectionlessPacket( netadr_t from, msg_t *msg ) {
 			clc.connectPacketCount = 0;
 			clc.connectTime = -99999;
 
-			// take this address as the new server address.  This allows
-			// a server proxy to hand off connections to multiple servers
+			// Allow a proxy on the same host to hand off to another port.
 			clc.serverAddress = from;
 			Com_DPrintf ("challengeResponse: %d\n", clc.challenge);
 		}
@@ -2519,6 +2519,10 @@ void CL_ConnectionlessPacket( netadr_t from, msg_t *msg ) {
 
 	// cd check
 	if ( !Q_stricmp(c, "getKey") ) {
+		if ( !CL_AcceptKeyRequest(clc.state, from, clc.serverAddress) ) {
+			Com_DPrintf("Unwanted key request received. Ignored.\n");
+			return;
+		}
 		clc.state = CA_AUTHORIZING;
 		gcd_compute_response(cl_cdkey, Cmd_Argv(1), cls.gcdResponse, CDResponseMethod_NEWAUTH);
 		CL_NET_OutOfBandPrint(from, "authorizeThis %s", cls.gcdResponse);
@@ -2547,6 +2551,11 @@ void CL_ConnectionlessPacket( netadr_t from, msg_t *msg ) {
 
 	// wombat: mohaa servers send this to reject clients
 	if ( !Q_stricmp(c, "droperror") ) {
+        if (!CL_AcceptDropError(clc.state, from, clc.serverAddress,
+                                clc.netchan.remoteAddress)) {
+            Com_DPrintf("Unwanted drop error received. Ignored.\n");
+            return;
+        }
         reason = MSG_ReadString(msg);
         Com_Printf("Server dropped connection. Reason: %s", reason);
 		Cvar_Set("com_errorMessage", reason);
@@ -2557,6 +2566,10 @@ void CL_ConnectionlessPacket( netadr_t from, msg_t *msg ) {
     }
 
     if (!Q_stricmp(c, "wrongver")) {
+        if (!CL_AcceptVersionError(clc.state, from, clc.serverAddress)) {
+            Com_DPrintf("Unwanted version error received. Ignored.\n");
+            return;
+        }
         reason = MSG_ReadString(msg);
         Cvar_Set("com_errorMessage", va("Server is version %s, you are using %s, from base '%s'", reason, com_target_shortversion->string, Cvar_VariableString("fs_basegame")));
         CL_Disconnect_f();
@@ -2578,8 +2591,6 @@ A packet has arrived from the main event loop
 */
 void CL_PacketEvent( netadr_t from, msg_t *msg ) {
 	int		headerBytes;
-
-	clc.lastPacketTime = cls.realtime;
 
 	if ( msg->cursize >= 4 && *(int *)msg->data == -1 ) {
 		CL_ConnectionlessPacket( from, msg );
