@@ -48,6 +48,7 @@ cvar_t	*cl_nodelta;
 cvar_t	*cl_debugMove;
 
 cvar_t	*cl_noprint;
+cvar_t	*cg_chat;
 cvar_t	*cl_motd;
 
 cvar_t	*rcon_client_password;
@@ -1047,6 +1048,19 @@ void CL_AbnormalDisconnect() {
 	}
 }
 
+static qboolean CL_IsDMMessageCommand( const char *cmdText ) {
+	if ( !cmdText ) {
+		return qfalse;
+	}
+	while ( *cmdText && (unsigned char)*cmdText <= ' ' ) {
+		cmdText++;
+	}
+	if ( Q_stricmpn( cmdText, "dmmessage", 9 ) != 0 ) {
+		return qfalse;
+	}
+	return ( cmdText[9] == '\0' || (unsigned char)cmdText[9] <= ' ' || cmdText[9] == ';' ) ? qtrue : qfalse;
+}
+
 /*
 ===================
 CL_ForwardCommandToServer
@@ -1068,6 +1082,11 @@ void CL_ForwardCommandToServer( const char *string ) {
 
 	if ( clc.demoplaying || clc.state < CA_CONNECTED || cmd[0] == '+' ) {
 		Com_Printf ("Unknown command \"%s" S_COLOR_WHITE "\"\n", cmd);
+		return;
+	}
+
+	if ( !Q_stricmp( cmd, "dmmessage" ) && cg_chat && !cg_chat->integer ) {
+		Com_Printf( "Multiplayer chat is disabled (cg_chat is 0).\n" );
 		return;
 	}
 
@@ -1223,6 +1242,10 @@ void CL_ForwardToServer_f( void ) {
 
 	// don't forward the first argument
 	if ( Cmd_Argc() > 1 ) {
+		if ( cg_chat && !cg_chat->integer && CL_IsDMMessageCommand( Cmd_Argv( 1 ) ) ) {
+			Com_Printf( "Multiplayer chat is disabled (cg_chat is 0).\n" );
+			return;
+		}
 		CL_AddReliableCommand( Cmd_Args(), qfalse );
 	}
 }
@@ -1295,6 +1318,64 @@ void CL_Disconnect_f( void ) {
 	} else {
 		UI_CloseConsole();
 	}
+}
+
+static void CL_SetChatEnabled( qboolean enabled ) {
+	Cvar_Set( "cg_chat", enabled ? "1" : "0" );
+	if ( !enabled && UI_DMConsoleIsVisible() ) {
+		UI_CloseDMConsole();
+	}
+	Com_Printf( "Multiplayer chat is now %s.\n", enabled ? "enabled" : "disabled" );
+}
+
+/*
+==================
+CL_Chat_f
+==================
+*/
+void CL_Chat_f( void ) {
+	if ( Cmd_Argc() < 2 ) {
+		CL_SetChatEnabled( ( cg_chat && cg_chat->integer ) ? qfalse : qtrue );
+		return;
+	}
+
+	const char *arg = Cmd_Argv( 1 );
+	if ( !Q_stricmp( arg, "1" ) || !Q_stricmp( arg, "on" ) || !Q_stricmp( arg, "enable" ) || !Q_stricmp( arg, "true" ) ) {
+		CL_SetChatEnabled( qtrue );
+	} else if ( !Q_stricmp( arg, "0" ) || !Q_stricmp( arg, "off" ) || !Q_stricmp( arg, "disable" ) || !Q_stricmp( arg, "false" ) ) {
+		CL_SetChatEnabled( qfalse );
+	} else if ( !Q_stricmp( arg, "toggle" ) ) {
+		CL_SetChatEnabled( ( cg_chat && cg_chat->integer ) ? qfalse : qtrue );
+	} else {
+		Com_Printf( "Usage: chat [0|1|on|off|enable|disable|toggle]\n" );
+	}
+}
+
+/*
+==================
+CL_ToggleChat_f
+==================
+*/
+void CL_ToggleChat_f( void ) {
+	CL_SetChatEnabled( ( cg_chat && cg_chat->integer ) ? qfalse : qtrue );
+}
+
+/*
+==================
+CL_EnableChat_f
+==================
+*/
+void CL_EnableChat_f( void ) {
+	CL_SetChatEnabled( qtrue );
+}
+
+/*
+==================
+CL_DisableChat_f
+==================
+*/
+void CL_DisableChat_f( void ) {
+	CL_SetChatEnabled( qfalse );
 }
 
 
@@ -3594,6 +3675,7 @@ void CL_Init( void ) {
 	//
 	wombat = Cvar_Get( "wombat", "0", 0 );
 	cl_noprint = Cvar_Get( "cl_noprint", "0", 0 );
+	cg_chat = Cvar_Get( "cg_chat", "1", CVAR_ARCHIVE );
 	// maybe we can set up our own motd server once :)
 	cl_motd = Cvar_Get ("cl_motd", "0", 0);
 
@@ -3764,6 +3846,10 @@ void CL_Init( void ) {
 	Cmd_AddCommand ("fs_referencedList", CL_ReferencedPK3List_f );
 	Cmd_AddCommand ("video", CL_Video_f );
 	Cmd_AddCommand ("stopvideo", CL_StopVideo_f );
+	Cmd_AddCommand ("chat", CL_Chat_f );
+	Cmd_AddCommand ("togglechat", CL_ToggleChat_f );
+	Cmd_AddCommand ("enablechat", CL_EnableChat_f );
+	Cmd_AddCommand ("disablechat", CL_DisableChat_f );
 	CL_InitConsoleCommands();
 	CL_InitRef();
 	CL_StartHunkUsers(qfalse);
@@ -3855,6 +3941,10 @@ void CL_Shutdown(const char* finalmsg, qboolean disconnect, qboolean quit) {
 	Cmd_RemoveCommand ("model");
 	Cmd_RemoveCommand ("video");
 	Cmd_RemoveCommand ("stopvideo");
+	Cmd_RemoveCommand ("chat");
+	Cmd_RemoveCommand ("togglechat");
+	Cmd_RemoveCommand ("enablechat");
+	Cmd_RemoveCommand ("disablechat");
 
 	CL_ShutdownInput();
 

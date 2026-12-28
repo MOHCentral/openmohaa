@@ -1632,6 +1632,10 @@ void CG_ParseCGMessage_ver_15()
                 iInfo     = cgi.MSG_ReadBits(6);
                 szTmp     = cgi.MSG_ReadString();
 
+                if ((cg_chat && !cg_chat->integer) || (voiceChat && !voiceChat->integer)) {
+                    break;
+                }
+
                 iOldEnt = current_entity_number;
 
                 if (bLocal) {
@@ -2020,6 +2024,10 @@ void CG_ParseCGMessage_ver_6()
                 iLarge    = cgi.MSG_ReadBits(1);
                 iInfo     = cgi.MSG_ReadBits(6);
                 szTmp     = cgi.MSG_ReadString();
+
+                if ((cg_chat && !cg_chat->integer) || (voiceChat && !voiceChat->integer)) {
+                    break;
+                }
 
                 iOldEnt = current_entity_number;
 

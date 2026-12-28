@@ -1117,6 +1117,13 @@ static void DMConsoleCommandHandler(const char *txt)
     int  iMode;
     char szStringOut[1024];
 
+    if (cg_chat && !cg_chat->integer) {
+        if (UI_DMConsoleIsVisible()) {
+            UI_CloseDMConsole();
+        }
+        return;
+    }
+
     iMode = 0;
 
     if (dm_console->GetMessageMode() != 100) {
@@ -1340,6 +1347,10 @@ void UI_PrintConsole(const char *msg)
         }
 
         pszString++;
+
+        if (bDMMessage && cg_chat && !cg_chat->integer) {
+            return;
+        }
 
         //
         // print to the deathmatch console
@@ -1596,12 +1607,29 @@ void UI_ToggleConsole(void)
 
 /*
 ====================
+UI_DMConsoleIsVisible
+====================
+*/
+qboolean UI_DMConsoleIsVisible(void)
+{
+    return (dm_console && dm_console->IsVisible()) ? qtrue : qfalse;
+}
+
+/*
+====================
 UI_OpenDMConsole
 ====================
 */
 void UI_OpenDMConsole(int iMode)
 {
     if (!dm_console) {
+        return;
+    }
+
+    if (cg_chat && !cg_chat->integer) {
+        if (dm_console->IsVisible()) {
+            UI_CloseDMConsole();
+        }
         return;
     }
 
@@ -1632,6 +1660,13 @@ UI_ToggleDMConsole
 void UI_ToggleDMConsole(int iMode)
 {
     if (!dm_console) {
+        return;
+    }
+
+    if (cg_chat && !cg_chat->integer) {
+        if (dm_console->IsVisible()) {
+            UI_CloseDMConsole();
+        }
         return;
     }
 
