@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "q_shared.h"
 #include "qcommon.h"
+#include <limits.h>
 
 static int			bloc = 0;
 static int			bloc_max = 0;
@@ -355,10 +356,14 @@ void Huff_Decompress(msg_t *mbuf, int offset) {
 	byte*		buffer;
 	huff_t		huff;
 
+	if ( offset < 0 || mbuf->cursize < offset + 2 ) {
+		return;
+	}
+
 	size = mbuf->cursize - offset;
 	buffer = mbuf->data + offset;
 
-	if ( size <= 0 ) {
+	if ( size <= 0 || size > (size_t)(INT_MAX / 8) ) {
 		return;
 	}
 
@@ -376,11 +381,15 @@ void Huff_Decompress(msg_t *mbuf, int offset) {
 		cch = mbuf->maxsize - offset;
 	}
 	bloc = 16;
-	bloc_max = size * 8;
+	bloc_max = (int)(size * 8);
 
 	for ( j = 0; j < cch; j++ ) {
 		ch = 0;
 		// don't overflow reading from the messages
+		if ( bloc >= bloc_max ) {
+			seq[j] = 0;
+			break;
+		}
 		Huff_Receive(huff.tree, &ch, buffer);				/* Get a character */
 		if ( ch == NYT ) {								/* We got a NYT, get the symbol associated with it */
 			ch = 0;
