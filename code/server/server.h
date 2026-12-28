@@ -405,6 +405,11 @@ extern	cvar_t	*sv_voipProtocol;
 //
 // sv_main.c
 //
+// The cvar can be read before SV_Frame has corrected an invalid value.
+static ID_INLINE int SV_FrameRate(void) {
+    return sv_fps->integer > 0 ? sv_fps->integer : 20;
+}
+
 typedef struct leakyBucket_s leakyBucket_t;
 struct leakyBucket_s {
 	netadrtype_t	type;

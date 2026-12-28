@@ -313,6 +313,7 @@ public:
     void setSkill(int value);
     void setTime(int _svsTime_);
     void setFrametime(int frameTime);
+    float FrameDecay(float factorAt20Hz) const;
 
     void AddAutomaticCamera(Camera *cam);
 

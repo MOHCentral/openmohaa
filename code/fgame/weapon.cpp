@@ -1650,6 +1650,9 @@ void Weapon::Shoot(Event *ev)
 
         m_fLastFireTime = level.time;
         m_eLastFireMode = mode;
+        if (g_showweaponfire->integer) {
+            gi.Printf("weapon fire: %s at %d ms\n", getName().c_str(), level.inttime);
+        }
     } else {
         // Landmine weapon
         if (ammo_clip_size[mode]) {
@@ -1796,6 +1799,29 @@ qboolean Weapon::HasAmmoInClip(firemode_t mode)
     return false;
 }
 
+/*
+==================
+G_FireDelayElapsed
+
+Added in OpenMOHAA Plus
+ The fire delay is checked once per server frame, so at 20 Hz a weapon fires on the first 50 ms
+ frame after its delay: the BAR (0.12 s) fires every 0.15 s, 400 rpm. At 40 Hz the same check rounds
+ to 25 ms frames and the BAR fires at 480 rpm. Above 20 Hz, wait for the delay a 20 Hz server
+ would give, so weapons keep the original game's fire rate.
+==================
+*/
+static bool G_FireDelayElapsed(float lastFireTime, float delay)
+{
+    static const float tick20 = 0.05f;
+
+    if (g_gametype->integer == GT_SINGLE_PLAYER || level.intframetime <= 0 || level.intframetime >= 50) {
+        return level.time > lastFireTime + delay; // the original check
+    }
+
+    const float required = (floorf(delay / tick20 + 0.001f) + 1.0f) * tick20;
+    return level.time - lastFireTime >= required - 0.001f;
+}
+
 //======================
 //Weapon::ReadyToFire
 //======================
@@ -1811,7 +1837,8 @@ qboolean Weapon::ReadyToFire(firemode_t mode, qboolean playsound)
     }
 
     // Make sure the weapon is in the ready state and the weapon has ammo
-    if (m_eLastFireMode != mode || level.time > (m_fLastFireTime + FireDelay(mode))) {
+    // Changed in OpenMOHAA Plus: keep the original cadence at 40 Hz (G_FireDelayElapsed)
+    if (m_eLastFireMode != mode || G_FireDelayElapsed(m_fLastFireTime, FireDelay(mode))) {
         if (HasAmmoInClip(mode)) {
             if (m_fMaxFireMovement >= 1.f) {
                 return qtrue;

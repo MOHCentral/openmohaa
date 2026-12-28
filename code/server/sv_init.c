@@ -548,7 +548,7 @@ void SV_ClearServer(void) {
 		}
 	}
 	Com_Memset (&sv, 0, sizeof(sv));
-	sv.frameTime = 1.0 / sv_fps->value;
+	sv.frameTime = 1.0 / SV_FrameRate();
 }
 
 /*
