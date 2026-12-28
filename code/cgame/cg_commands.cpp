@@ -1435,7 +1435,7 @@ qboolean ClientGameCommandManager::PostEventForEntity(Event *ev, float fWait)
 
     evnum = ev->eventnum;
     c     = classinfo();
-    if (!c->responseLookup[evnum]) {
+    if (!c->GetResponse(evnum)) {
         delete ev;
         return qfalse;
     }
