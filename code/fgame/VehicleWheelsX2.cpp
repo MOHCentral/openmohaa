@@ -321,7 +321,7 @@ void VehicleWheelsX2::UpdateVariables(
 
     m_vAngularAcceleration[1] = angledist(RAD2DEG(m_fTorque));
     m_vAngularVelocity += m_vAngularAcceleration * level.frametime;
-    m_vAngularVelocity *= 0.825f;
+    m_vAngularVelocity *= level.FrameDecay(0.825f);
     avelocity = m_vAngularVelocity;
 
     if (m_bAutomatic) {

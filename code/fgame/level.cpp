@@ -1120,6 +1120,16 @@ void Level::setFrametime(int frametime)
     this->frametime = frametime / 1000.0f;
 }
 
+// Adapted from OpenMOHAA Plus. Preserve the decay over 50 ms across multiplayer tick rates.
+float Level::FrameDecay(float factorAt20Hz) const
+{
+    if (intframetime <= 0 || intframetime == 50 || g_gametype->integer == GT_SINGLE_PLAYER) {
+        return factorAt20Hz;
+    }
+
+    return powf(factorAt20Hz, frametime / 0.05f);
+}
+
 void Level::SpawnEntities(char *entities, int svsTime)
 {
     int         inhibit, radnum = 0, count = 0;
