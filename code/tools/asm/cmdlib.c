@@ -255,7 +255,6 @@ void SetQdirFromPath( const char *path )
       }
 			strncpy (qdir, path, c+len+count-path);
 			qprintf ("qdir: %s\n", qdir);
-			// Bolt: O(N) array terminator check instead of O(N^2) strlen() evaluation per loop
 			for ( i = 0; qdir[i]; i++ )
 			{
 				if ( qdir[i] == '\\' ) 
@@ -269,7 +268,6 @@ void SetQdirFromPath( const char *path )
 				{
 					strncpy (gamedir, path, c+1-path);
 
-					// Bolt: O(N) array terminator check instead of O(N^2) strlen() evaluation per loop
 					for ( i = 0; gamedir[i]; i++ )
 					{
 						if ( gamedir[i] == '\\' ) 
