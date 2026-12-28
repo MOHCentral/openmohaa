@@ -46,6 +46,23 @@ Players can mute multiplayer text chat and voice instant messages without hiding
 
 The loading screen progress bar stays active across Allied Assault, Spearhead, and Breakthrough. When timing history for a map is not yet recorded, the client estimates progress from loaded resource counts and probes expansion loading menus consistently.
 
+### Discord Rich Presence
+
+Discord Rich Presence shows your current game state, map name, map thumbnail, and multiplayer player count (`cl_discordRichPresence 1` by default). Raw server IP addresses are not placed in public presence details, and single-player and demo playback omit player counts and join invites.
+
+Joining through Discord is opt-in (`cl_discordAllowJoin 0` by default) and always requires confirmation in the game console. Incoming requests are rejected when `cl_discordAllowJoin` is `0`, and validated join destinations connect directly without passing through the command buffer.
+
+| Cvar or command | Default / arguments | Behavior |
+|---|---|---|
+| `cl_discordRichPresence` | `1` (archived) | Enable (`1`) or disable (`0`) Discord Rich Presence at startup or runtime |
+| `cl_discordAllowJoin` | `0` (archived) | Opt-in to Discord "Ask to Join" requests and join invites (`DISCORD_PARTY_PRIVATE`) |
+| `cl_discordCdnUrl` | `https://storage.moh-db.com/discord` (archived) | Base `http://` or `https://` URL for map thumbnails and badge icon |
+| `discord_accept` / `discord_deny` / `discord_ignore` | none | Respond to a pending incoming Discord join request (expires after 60 seconds) |
+| `discord_join` / `discord_decline` | none | Connect to or dismiss a pending validated Discord join invite (expires after 60 seconds) |
+| `discord_status` | none | Print Discord RPC state, `cl_discordAllowJoin`, and any pending request or invite |
+
+Disable the integration at compile time with CMake `-DUSE_DISCORD_RPC=OFF`.
+
 ### Dedicated server performance, 40 Hz tick trials, and diagnostics
 
 - Empty dedicated servers wait on their sockets until the frame deadline to cut idle CPU usage, and unused server client slots stay uncommitted until first use.
@@ -74,7 +91,11 @@ On Windows, passing `-DBUILD_GITHUB_UPDATE_WRAPPER=ON` to CMake builds `openmoha
 | `cl_fastdl` | Client (archived) | `1` | Enable MOH-DB Fast-DL fallback when a map is missing |
 | `cl_fastdl_url` | Client (archived) | `https://api.moh-db.com/api/v1/fastdl` | Fast-DL API endpoint used for map fallback |
 | `cg_chat` | Client (archived) | `1` | Enable (`1`) or disable (`0`) multiplayer text and voice chat |
+| `cl_discordRichPresence` | Client (archived) | `1` | Enable (`1`) or disable (`0`) Discord Rich Presence |
+| `cl_discordAllowJoin` | Client (archived) | `0` | Allow opt-in Discord join requests and invites with console confirmation |
+| `cl_discordCdnUrl` | Client (archived) | `https://storage.moh-db.com/discord` | Base URL for Discord Rich Presence thumbnails and icon |
 | `sv_perf` | Server command | off | `sv_perf reset`, `sv_perf`, `sv_perf stop` for frame and snapshot profiling |
+| `USE_DISCORD_RPC` | CMake (Client) | `ON` | Compile Discord Rich Presence support into the client |
 | `BUILD_GITHUB_UPDATE_WRAPPER` | CMake (Windows) | `OFF` | Build `openmohaa.exe` as the optional GitHub release update launcher |
 
 ## Getting started
