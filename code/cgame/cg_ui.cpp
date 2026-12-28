@@ -27,9 +27,25 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../corepp/str.h"
 #include "../client/keycodes.h"
 
+static qboolean CG_IsChatDisabled(void)
+{
+    return (cg_chat && !cg_chat->integer) ? qtrue : qfalse;
+}
+
+static qboolean CG_IsVoiceChatDisabled(void)
+{
+    return ((voiceChat && !voiceChat->integer) || CG_IsChatDisabled()) ? qtrue : qfalse;
+}
+
 void CG_MessageMode_f(void)
 {
     if (!cgs.gametype) {
+        return;
+    }
+
+    if (CG_IsChatDisabled()) {
+        cgi.UI_ToggleDMMessageConsole(300);
+        cgi.Printf("Multiplayer chat is disabled (cg_chat is 0).\n");
         return;
     }
 
@@ -42,12 +58,24 @@ void CG_MessageMode_All_f(void)
         return;
     }
 
+    if (CG_IsChatDisabled()) {
+        cgi.UI_ToggleDMMessageConsole(300);
+        cgi.Printf("Multiplayer chat is disabled (cg_chat is 0).\n");
+        return;
+    }
+
     cgi.UI_ToggleDMMessageConsole(100);
 }
 
 void CG_MessageMode_Team_f(void)
 {
     if (!cgs.gametype) {
+        return;
+    }
+
+    if (CG_IsChatDisabled()) {
+        cgi.UI_ToggleDMMessageConsole(300);
+        cgi.Printf("Multiplayer chat is disabled (cg_chat is 0).\n");
         return;
     }
 
@@ -59,6 +87,12 @@ void CG_MessageMode_Private_f(void)
     int clientNum;
 
     if (!cgs.gametype) {
+        return;
+    }
+
+    if (CG_IsChatDisabled()) {
+        cgi.UI_ToggleDMMessageConsole(300);
+        cgi.Printf("Multiplayer chat is disabled (cg_chat is 0).\n");
         return;
     }
 
@@ -77,6 +111,12 @@ void CG_MessageSingleAll_f(void)
         return;
     }
 
+    if (CG_IsChatDisabled()) {
+        cgi.UI_ToggleDMMessageConsole(300);
+        cgi.Printf("Multiplayer chat is disabled (cg_chat is 0).\n");
+        return;
+    }
+
     if (cgi.Argc() > 1) {
         cgi.SendClientCommand(va("dmmessage 0 %s\n", cgi.Args()));
     } else {
@@ -87,6 +127,12 @@ void CG_MessageSingleAll_f(void)
 void CG_MessageSingleTeam_f(void)
 {
     if (!cgs.gametype) {
+        return;
+    }
+
+    if (CG_IsChatDisabled()) {
+        cgi.UI_ToggleDMMessageConsole(300);
+        cgi.Printf("Multiplayer chat is disabled (cg_chat is 0).\n");
         return;
     }
 
@@ -102,6 +148,12 @@ void CG_MessageSingleClient_f(void)
     int clientNum;
 
     if (!cgs.gametype) {
+        return;
+    }
+
+    if (CG_IsChatDisabled()) {
+        cgi.UI_ToggleDMMessageConsole(300);
+        cgi.Printf("Multiplayer chat is disabled (cg_chat is 0).\n");
         return;
     }
 
@@ -132,11 +184,12 @@ void CG_MessageSingleClient_f(void)
 
 void CG_InstaMessageMain_f(void)
 {
-    if (!voiceChat->integer) {
+    if (!cgs.gametype) {
         return;
     }
 
-    if (!cgs.gametype) {
+    if (CG_IsVoiceChatDisabled()) {
+        cg.iInstaMessageMenu = 0;
         return;
     }
 
@@ -149,12 +202,22 @@ void CG_InstaMessageGroupA_f(void)
         return;
     }
 
+    if (CG_IsVoiceChatDisabled()) {
+        cg.iInstaMessageMenu = 0;
+        return;
+    }
+
     cg.iInstaMessageMenu = 1;
 }
 
 void CG_InstaMessageGroupB_f(void)
 {
     if (!cgs.gametype) {
+        return;
+    }
+
+    if (CG_IsVoiceChatDisabled()) {
+        cg.iInstaMessageMenu = 0;
         return;
     }
 
@@ -167,6 +230,11 @@ void CG_InstaMessageGroupC_f(void)
         return;
     }
 
+    if (CG_IsVoiceChatDisabled()) {
+        cg.iInstaMessageMenu = 0;
+        return;
+    }
+
     cg.iInstaMessageMenu = 3;
 }
 
@@ -176,12 +244,22 @@ void CG_InstaMessageGroupD_f(void)
         return;
     }
 
+    if (CG_IsVoiceChatDisabled()) {
+        cg.iInstaMessageMenu = 0;
+        return;
+    }
+
     cg.iInstaMessageMenu = 4;
 }
 
 void CG_InstaMessageGroupE_f(void)
 {
     if (!cgs.gametype) {
+        return;
+    }
+
+    if (CG_IsVoiceChatDisabled()) {
+        cg.iInstaMessageMenu = 0;
         return;
     }
 
@@ -198,6 +276,11 @@ qboolean CG_CheckCaptureKey(int key, qboolean down, unsigned int time)
     char minKey = '1', maxKey = '9';
 
     if (!cg.iInstaMessageMenu || !down) {
+        return qfalse;
+    }
+
+    if (CG_IsVoiceChatDisabled()) {
+        cg.iInstaMessageMenu = 0;
         return qfalse;
     }
 

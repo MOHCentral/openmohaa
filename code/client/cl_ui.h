@@ -139,6 +139,7 @@ qboolean UI_ConsoleIsVisible(void);
 qboolean UI_ConsoleIsOpen(void);
 void     UI_CloseConsole(void);
 void     UI_ToggleConsole(void);
+qboolean UI_DMConsoleIsVisible(void);
 void     UI_OpenDMConsole(int iMode);
 void     UI_CloseDMConsole(void);
 void     UI_ToggleDMConsole(int iMode);
