@@ -36,6 +36,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "object.h"
 #include "weaputils.h"
 #include "consoleevent.h"
+#include "console_command.h"
 #include "player.h"
 #include "lightstyleclass.h"
 #include "debuglines.h"
@@ -3469,7 +3470,7 @@ void ScriptThread::ServerEvent(Event *ev)
 
 void ScriptThread::StuffCommand(Event *ev)
 {
-    gi.SendConsoleCommand(va("%s\n", ev->GetString(1).c_str()));
+    G_SendServerConsoleCommand(ev->GetString(1).c_str(), gi.SendConsoleCommand);
 }
 
 void ScriptThread::KillEnt(Event *ev)
@@ -4765,7 +4766,7 @@ int ScriptThread::GetThreadState(void)
 
 void ScriptThread::ServerStufftext(Event *ev)
 {
-    gi.SendConsoleCommand(ev->GetString(1));
+    G_SendServerConsoleCommand(ev->GetString(1).c_str(), gi.SendConsoleCommand);
 }
 
 void ScriptThread::RemoveArchivedClass(Event *ev)
