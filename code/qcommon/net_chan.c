@@ -337,6 +337,12 @@ void Netchan_TransmitNextFragment( netchan_t *chan, netprofpacketlist_t *packetl
 		return;
 	}
 
+	if ( chan->unsentFragmentStart > chan->unsentLength ) {
+		Com_Error( ERR_DROP, "Netchan_TransmitNextFragment: unsentFragmentStart %zu exceeds unsentLength %zu",
+				   chan->unsentFragmentStart, chan->unsentLength );
+		return;
+	}
+
 	// write the packet header
 	MSG_InitOOB (&send, send_buf, chan->remoteAddress.type == NA_LOOPBACK ? MAX_PACKETLEN : MAX_REMOTE_PACKETLEN); // <-- only do the oob here
 
