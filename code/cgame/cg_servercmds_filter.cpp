@@ -84,9 +84,6 @@ static const char *whiteListedCommands[] = {
     "wait",
     "+moveup", // workaround for mods that want to prevent inactivity when handling the spectate
     "-moveup",
-    "screenshot",
-    "screenshotJPEG",
-    "levelshot",
     "`stufftext" // Stufftext detection from Reborn, the player gets kicked without it
 };
 
@@ -177,8 +174,7 @@ Returns whether or not the variable should be filtered
 */
 static qboolean CG_IsCommandAllowed(const char *name)
 {
-    size_t  i;
-    cvar_t *var;
+    size_t i;
 
     for (i = 0; i < ARRAY_LEN(whiteListedCommands); i++) {
         if (!Q_stricmp(name, whiteListedCommands[i])) {
@@ -196,19 +192,8 @@ static qboolean CG_IsCommandAllowed(const char *name)
         }
     }
 
-    //
-    // Test variables
-    //
-    if (CG_IsVariableAllowed(name)) {
-        return qtrue;
-    }
-
-    var = cgi.Cvar_Find(name);
-    if (var && (var->flags & CVAR_USER_CREATED)) {
-        // Allow, it's user-created, wouldn't cause issues
-        return qtrue;
-    }
-
+    // Cvars can share names with commands or aliases, which the command
+    // buffer executes first. Server-supplied variable changes must use set.
     return qfalse;
 }
 
@@ -217,18 +202,24 @@ static qboolean CG_IsCommandAllowed(const char *name)
 RemoveEndToken
 ====================
 */
-static qboolean RemoveEndToken(char *com_token)
+static qboolean RemoveEndToken(char *com_token, qboolean *nextStatement)
 {
-    char *p;
+    char *p = strchr(com_token, ';');
 
-    for (p = com_token; p[0]; p++) {
-        if (*p == ';') {
-            *p = 0;
-            return qtrue;
-        }
+    *nextStatement = qfalse;
+    if (!p) {
+        return qtrue;
     }
 
-    return qfalse;
+    // The command buffer executes the text after this semicolon as another
+    // command. Do not lose that text while checking the allowlist.
+    if (p[1]) {
+        return qfalse;
+    }
+
+    *p = '\0';
+    *nextStatement = qtrue;
+    return qtrue;
 }
 
 /*
@@ -244,11 +235,19 @@ qboolean CG_IsStatementAllowed(char *cmd)
     char     com_token[256];
     qboolean bNextStatement = qfalse;
 
+    // The command buffer treats carriage return as a command separator,
+    // while COM_ParseExt does not treat it as the end of a // comment.
+    if (strchr(cmd, '\r')) {
+        return qfalse;
+    }
+
     parsed = cmd;
 
     for (Q_strncpyz(com_token, COM_ParseExt(&parsed, qtrue), sizeof(com_token)); com_token[0];
          Q_strncpyz(com_token, COM_ParseExt(&parsed, qtrue), sizeof(com_token))) {
-        bNextStatement = RemoveEndToken(com_token);
+        if (!RemoveEndToken(com_token, &bNextStatement)) {
+            return qfalse;
+        }
 
         if (com_token[0] == ';') {
             continue;
@@ -268,7 +267,14 @@ qboolean CG_IsStatementAllowed(char *cmd)
             // variable
             //
             Q_strncpyz(com_token, COM_ParseExt(&parsed, qfalse), sizeof(com_token));
-            bNextStatement |= RemoveEndToken(com_token);
+            {
+                qboolean nameEndsStatement;
+
+                if (!RemoveEndToken(com_token, &nameEndsStatement)) {
+                    return qfalse;
+                }
+                bNextStatement |= nameEndsStatement;
+            }
             if (com_token[0] == ';') {
                 continue;
             }
