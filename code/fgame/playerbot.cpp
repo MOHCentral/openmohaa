@@ -694,12 +694,10 @@ static Vector bot_origin;
 
 static int sentients_compare(const void *elem1, const void *elem2)
 {
-    Entity *e1, *e2;
-    float   delta[3];
-    float   d1, d2;
-
-    e1 = *(Entity **)elem1;
-    e2 = *(Entity **)elem2;
+    const Sentient *e1 = *static_cast<Sentient *const *>(elem1);
+    const Sentient *e2 = *static_cast<Sentient *const *>(elem2);
+    float delta[3];
+    float d1, d2;
 
     VectorSubtract(bot_origin, e1->origin, delta);
     d1 = VectorLengthSquared(delta);
@@ -752,20 +750,37 @@ bool BotController::IsValidEnemy(Sentient *sent) const
 
 bool BotController::CheckCondition_Attack(void)
 {
-    Container<Sentient *> sents       = SentientList;
-    float                 maxDistance = 0;
+    Container<Sentient *> sents;
+    sents.Resize(SentientList.NumObjects());
+    for (int i = 1; i <= SentientList.NumObjects(); i++) {
+        Sentient *sent = SentientList.ObjectAt(i);
+        if (IsValidEnemy(sent)) {
+            sents.AddObject(sent);
+        }
+    }
 
+    // qsort can order equal distances differently when its input changes. In that case
+    // use the original list and ordering so the bot still picks the same target.
+    bool fullList = false;
     bot_origin = controlledEnt->origin;
-    sents.Sort(sentients_compare);
+    if (sents.NumObjects() > 1) {
+        sents.Sort(sentients_compare);
+        for (int i = 2; i <= sents.NumObjects(); i++) {
+            if (sentients_compare(&sents.ObjectAt(i - 1), &sents.ObjectAt(i)) == 0) {
+                sents = SentientList;
+                sents.Sort(sentients_compare);
+                fullList = true;
+                break;
+            }
+        }
+    }
 
+    const float maxDistance = Q_min(world->m_fAIVisionDistance, world->farplane_distance * 0.828);
     for (int i = 1; i <= sents.NumObjects(); i++) {
         Sentient *sent = sents.ObjectAt(i);
-
-        if (!IsValidEnemy(sent)) {
+        if (fullList && !IsValidEnemy(sent)) {
             continue;
         }
-
-        maxDistance = Q_min(world->m_fAIVisionDistance, world->farplane_distance * 0.828);
 
         if (controlledEnt->CanSee(sent, 80, maxDistance, false)) {
             if (m_pEnemy != sent) {
