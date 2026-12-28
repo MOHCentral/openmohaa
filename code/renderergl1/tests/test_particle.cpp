@@ -20,8 +20,13 @@ or (at your option) any later version.
 extern int frameTime;
 
 extern "C" void Z_Free(void *ptr) { }
+#ifdef ZONE_DEBUG
+extern "C" void *Z_MallocDebug(int size, const char *, const char *, int) { return malloc(size); }
+extern "C" void *Z_TagMallocDebug(int size, int, const char *, const char *, int) { return malloc(size); }
+#else
 extern "C" void *Z_Malloc(int size) { return malloc(size); }
 extern "C" void *Z_TagMalloc(int size, int tag) { return malloc(size); }
+#endif
 extern "C" void Com_Error(int code, const char *fmt, ...) {
     std::cerr << "Com_Error called" << std::endl;
     exit(1);
