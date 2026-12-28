@@ -12730,25 +12730,27 @@ void Player::InventorySet(Event *ev)
 
 void Player::GetOwnedProjectiles(Event *ev)
 {
-    Entity         *ent;
-    ScriptVariable *ref = new ScriptVariable, *array = new ScriptVariable;
-    int             i = 0;
+    Entity        *ent;
+    ScriptVariable array;
+    ScriptVariable ref;
+    int            i = 0;
 
-    ref->setRefValue(array);
+    ref.setRefValue(&array);
 
     for (ent = G_NextEntity(NULL); ent; ent = G_NextEntity(ent)) {
-        if (ent->IsSubclassOfProjectile() && ent->edict->r.ownerNum == entnum) {
+        if (ent->IsSubclassOfProjectile() && ent->edict && ent->edict->r.ownerNum == entnum) {
             i++;
-            ScriptVariable *index = new ScriptVariable, *value = new ScriptVariable;
+            ScriptVariable index;
+            ScriptVariable value;
 
-            index->setIntValue(i);
-            value->setListenerValue((Listener *)ent);
+            index.setIntValue(i);
+            value.setListenerValue((Listener *)ent);
 
-            ref->setArrayAt(*index, *value);
+            ref.setArrayAt(index, value);
         }
     }
 
-    ev->AddValue(*array);
+    ev->AddValue(array);
 }
 
 void Player::LeanLeftHeld(Event *ev)
