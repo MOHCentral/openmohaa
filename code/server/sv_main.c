@@ -1031,6 +1031,93 @@ int SV_FrameMsec(void)
 
 /*
 ==================
+Server frame profiling (Added in OpenMOHAA Plus)
+
+Microsecond timings of every game frame (ge->RunFrame) and of sending snapshots, reported by
+the sv_perf command, to measure headroom before raising sv_fps.
+==================
+*/
+static const int svPerfBucketLimits[SV_PERF_BUCKETS - 1] = { 250, 500, 1000, 2000, 5000, 10000 };
+
+static void SV_PerfAdd( svPerfStat_t *stat, long long usec ) {
+	int i;
+
+	stat->count++;
+	stat->total += usec;
+	if ( usec > stat->max ) {
+		stat->max = usec;
+	}
+	for ( i = 0; i < SV_PERF_BUCKETS - 1 && usec >= svPerfBucketLimits[i]; i++ ) {
+	}
+	stat->buckets[i]++;
+}
+
+static void SV_PerfPrint( const char *name, const svPerfStat_t *stat ) {
+	char	line[256];
+	int		i;
+
+	if ( !stat->count ) {
+		Com_Printf( "%-6s no samples\n", name );
+		return;
+	}
+	Com_sprintf( line, sizeof( line ), "%-6s n=%d avg=%.3fms max=%.3fms |", name, stat->count,
+		stat->total / 1000.0 / stat->count, stat->max / 1000.0 );
+	for ( i = 0; i < SV_PERF_BUCKETS; i++ ) {
+		Q_strcat( line, sizeof( line ), va( " %s%gms:%d",
+			i < SV_PERF_BUCKETS - 1 ? "<" : ">=",
+			( i < SV_PERF_BUCKETS - 1 ? svPerfBucketLimits[i] : svPerfBucketLimits[SV_PERF_BUCKETS - 2] ) / 1000.0,
+			stat->buckets[i] ) );
+	}
+	Com_Printf( "%s\n", line );
+}
+
+/*
+==================
+SV_Perf_f
+
+Measure only on request. Restart the sample after a map or tick rate change.
+==================
+*/
+void SV_Perf_f( void ) {
+	double seconds;
+
+	if ( sv.state != SS_GAME ) {
+		Com_Printf( "Server is not running.\n" );
+		return;
+	}
+	if ( Cmd_Argc() == 2 && !Q_stricmp( Cmd_Argv( 1 ), "reset" ) ) {
+		Com_Memset( &sv.perf, 0, sizeof( sv.perf ) );
+		sv.perf.fps = SV_FrameRate();
+		sv.perf.since = Sys_Microseconds();
+		Com_Printf( "sv_perf: reset\n" );
+		return;
+	}
+	if ( Cmd_Argc() == 2 && !Q_stricmp( Cmd_Argv( 1 ), "stop" ) ) {
+		sv.perf.fps = 0;
+		Com_Printf( "sv_perf: stopped\n" );
+		return;
+	}
+	if ( Cmd_Argc() != 1 ) {
+		Com_Printf( "Usage: sv_perf [reset|stop]\n" );
+		return;
+	}
+	if ( !sv.perf.fps ) {
+		Com_Printf( "sv_perf: inactive. Run sv_perf reset to start.\n" );
+		return;
+	}
+
+	seconds = ( Sys_Microseconds() - sv.perf.since ) / 1000000.0;
+	Com_Printf( "sv_perf: sv_fps %d, %.3f s sampled, %.2f game frames/s, budget %d ms\n",
+		sv.perf.fps, seconds, seconds > 0 ? sv.perf.game.count / seconds : 0,
+		1000 / sv.perf.fps > 0 ? 1000 / sv.perf.fps : 1 );
+	SV_PerfPrint( "game", &sv.perf.game );
+	SV_PerfPrint( "send", &sv.perf.send );
+	Com_Printf( "network clients: snapshots=%lld rate_delays=%lld queue_delays=%lld\n",
+		sv.perf.snapshots, sv.perf.rateDelayed, sv.perf.queueDelayed );
+}
+
+/*
+==================
 SV_Frame
 
 Player movement occurs as a result of packet events, which
@@ -1083,6 +1170,11 @@ void SV_Frame( int msec ) {
 		}
 	}
     
+	if ( sv.perf.fps && sv.perf.fps != sv_fps->integer ) {
+		sv.perf.fps = 0;
+		Com_Printf( "sv_perf: stopped after sv_fps change\n" );
+	}
+
 	frameMsec = 1000 / sv_fps->integer;
 	// don't let it scale below 1ms
 	if(frameMsec < 1)
@@ -1142,9 +1234,14 @@ void SV_Frame( int msec ) {
 		if( sv.state == SS_GAME )
 		{
 			const char *err;
+			long long perfStart = sv.perf.fps ? Sys_Microseconds() : 0;
 
 			// let everything in the world think and move
 			ge->RunFrame( svs.time, frameMsec );
+
+			if ( sv.perf.fps ) {
+				SV_PerfAdd( &sv.perf.game, Sys_Microseconds() - perfStart );
+			}
 
 			err = ge->errorMessage;
 			if( err )
@@ -1163,7 +1260,13 @@ void SV_Frame( int msec ) {
 	SV_CheckTimeouts();
 
 	// send messages back to the clients
-	SV_SendClientMessages();
+	{
+		long long perfStart = sv.perf.fps ? Sys_Microseconds() : 0;
+		SV_SendClientMessages();
+		if ( sv.perf.fps ) {
+			SV_PerfAdd( &sv.perf.send, Sys_Microseconds() - perfStart );
+		}
+	}
 
 	// send a heartbeat to the master if needed
 	SV_MasterHeartbeat();
