@@ -535,6 +535,10 @@ void ClassDef::BuildResponseList(void)
     }
 
     num            = max_ev + 1;
+    if (num <= 0) {
+        this->numEvents = 0;
+        return;
+    }
     responseLookup = (ResponseDef<Class> **)new char[sizeof(ResponseDef<Class> *) * num];
     memset(responseLookup, 0, sizeof(ResponseDef<Class> *) * num);
 
