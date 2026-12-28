@@ -1207,6 +1207,11 @@ void SV_SendMessageToClient(msg_t *msg, client_t *client)
 }
 
 
+static qboolean SV_ProfileNetworkClient( const client_t *client ) {
+	return sv.perf.fps && client->state == CS_ACTIVE &&
+		( client->netchan.remoteAddress.type == NA_IP || client->netchan.remoteAddress.type == NA_IP6 );
+}
+
 /*
 =======================
 SV_SendClientSnapshot
@@ -1218,6 +1223,8 @@ Also called by SV_FinalMessage
 void SV_SendClientSnapshot( client_t *client ) {
 	byte		msg_buf[MAX_MSGLEN];
 	msg_t		msg;
+
+	qboolean wroteSnapshot = qfalse;
 
 	// build the snapshot
 	SV_BuildClientSnapshot( client );
@@ -1242,6 +1249,7 @@ void SV_SendClientSnapshot( client_t *client ) {
 		// send over all the relevant entityState_t
 		// and the playerState_t
 		SV_WriteSnapshotToClient( client, &msg );
+		wroteSnapshot = qtrue;
 
 		// clear the sounds on the client, preventing them to be sent each at packet
 		SV_ClearSounds( client );
@@ -1266,6 +1274,8 @@ void SV_SendClientSnapshot( client_t *client ) {
 	if ( msg.overflowed ) {
 		Com_Printf ("WARNING: msg overflowed for %s\n", client->name);
 		MSG_Clear (&msg);
+	} else if ( wroteSnapshot && SV_ProfileNetworkClient( client ) ) {
+		sv.perf.snapshots++;
 	}
 
 	SV_SendMessageToClient( &msg, client );
@@ -1301,6 +1311,9 @@ void SV_SendClientMessages(void)
 
 		if(c->netchan.unsentFragments || c->netchan_start_queue)
 		{
+			if ( SV_ProfileNetworkClient( c ) ) {
+				sv.perf.queueDelayed++;
+			}
 			c->rateDelayed = qtrue;
 			continue;		// Drop this snapshot if the packet queue is still full or delta compression will break
 		}
@@ -1313,6 +1326,9 @@ void SV_SendClientMessages(void)
 			// rate control for clients not on LAN 
 			if(rate > 0)
 			{
+				if ( SV_ProfileNetworkClient( c ) ) {
+					sv.perf.rateDelayed++;
+				}
 				// Not enough time since last packet passed through the line
 				c->rateDelayed = qtrue;
 				continue;

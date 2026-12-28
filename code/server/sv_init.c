@@ -739,6 +739,8 @@ void SV_SpawnServer( const char *server, qboolean loadgame, qboolean restart, qb
 		sv.serverId = com_frameTime;
 	}
 
+	// A same-map restart may keep the rest of the server structure.
+	sv.perf.fps = 0;
 	Cvar_Set( "sv_serverid", va( "%i", sv.serverId ) );
 
 	// toggle the server bit so clients can detect that a

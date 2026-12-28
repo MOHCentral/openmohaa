@@ -76,7 +76,24 @@ typedef enum {
 	SS_GAME				// actively running
 } serverState_t;
 
+// Per-map operator diagnostics. A zero sample rate disables all timing.
+#define SV_PERF_BUCKETS 7
 typedef struct {
+	int			count;
+	long long	total;
+	long long	max;
+	int			buckets[SV_PERF_BUCKETS];
+} svPerfStat_t;
+
+typedef struct {
+	int fps;
+	long long since;
+	svPerfStat_t game, send;
+	long long snapshots, rateDelayed, queueDelayed;
+} svPerf_t;
+
+typedef struct {
+	svPerf_t        perf;
 	serverState_t	state;
 	qboolean		restarting;			// if true, send configstring changes during SS_LOADING
 	int				serverId;			// changes each server start
@@ -537,6 +554,7 @@ unsigned int SV_Client_GetMaxPendingCommands(client_t *cl);
 // sv_ccmds.c
 //
 void SV_Heartbeat_f( void );
+void SV_Perf_f( void ); // Added in OpenMOHAA Plus
 
 //
 // sv_snapshot.c
