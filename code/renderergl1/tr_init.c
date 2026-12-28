@@ -681,6 +681,30 @@ void R_ScreenshotFilenameJPEG( int lastNumber, char *fileName ) {
 R_ResampledScreenShot
 ====================
 */
+#define MAX_RESAMPLED_SCREENSHOT_DIMENSION 8192
+#define MAX_RESAMPLED_SCREENSHOT_PIXELS (4096 * 4096)
+
+static qboolean R_ParseScreenshotDimension(const char *text, int *dimension) {
+	int value = 0;
+
+	if (!text || !*text) {
+		return qfalse;
+	}
+
+	for (; *text; text++) {
+		if (*text < '0' || *text > '9') {
+			return qfalse;
+		}
+		value = value * 10 + (*text - '0');
+		if (value > MAX_RESAMPLED_SCREENSHOT_DIMENSION) {
+			return qfalse;
+		}
+	}
+
+	*dimension = value;
+	return value > 0;
+}
+
 void R_ResampledScreenShot(const char* filename, int destwidth, int destheight) {
 	char		checkname[MAX_OSPATH];
 	byte		*buffer;
@@ -692,6 +716,14 @@ void R_ResampledScreenShot(const char* filename, int destwidth, int destheight) 
 	int			r, g, b;
 	float		xScale, yScale;
 	int			xx, yy;
+
+	if (destwidth <= 0 || destheight <= 0 ||
+		destwidth > MAX_RESAMPLED_SCREENSHOT_DIMENSION ||
+		destheight > MAX_RESAMPLED_SCREENSHOT_DIMENSION ||
+		destwidth > MAX_RESAMPLED_SCREENSHOT_PIXELS / destheight) {
+		ri.Printf(PRINT_ALL, "ScreenShot: invalid resampled dimensions\n");
+		return;
+	}
 
 	allsource = RB_ReadPixels(0, 0, glConfig.vidWidth, glConfig.vidHeight, &offset, &padlen);
 	source = allsource + offset;
@@ -847,8 +879,11 @@ void R_ScreenShot_f(void) {
 		}
 
 		if (ri.Cmd_Argc() > 2) {
-			width = atoi(ri.Cmd_Argv(2));
-			height = atoi(ri.Cmd_Argv(3));
+			if (!R_ParseScreenshotDimension(ri.Cmd_Argv(2), &width) ||
+				!R_ParseScreenshotDimension(ri.Cmd_Argv(3), &height)) {
+				ri.Printf(PRINT_ALL, "ScreenShot: invalid resampled dimensions\n");
+				return;
+			}
 		}
 	} else {
 		// scan for a free filename

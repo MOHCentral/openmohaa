@@ -4749,20 +4749,32 @@ CL_SaveShot_f
 void CL_SaveShot_f( void ) {
 	int i;
 	char expanded[ 1024 ];
+	size_t length;
 
 	if( !cls.rendererRegistered ) {
 		return;
 	}
 
-	memcpy( expanded, "screenshot", 11 );
+	Q_strncpyz( expanded, "screenshot", sizeof( expanded ) );
+	length = strlen( expanded );
 
 	for( i = 1; i < Cmd_Argc(); i++ )
 	{
-		strcat( expanded, " " );
-		strcat( expanded, Cmd_Argv( i ) );
+		const char *arg = Cmd_Argv( i );
+		size_t argLength = strlen( arg );
+
+		if ( argLength >= sizeof( expanded ) - length - 2 ) {
+			Com_Printf( "saveshot: arguments are too long\n" );
+			return;
+		}
+		expanded[ length++ ] = ' ';
+		memcpy( expanded + length, arg, argLength );
+		length += argLength;
+		expanded[ length ] = '\0';
 	}
 
-	strcat( expanded, "\n" );
+	expanded[ length++ ] = '\n';
+	expanded[ length ] = '\0';
 
 	// hide menus
 	cls.no_menus = qtrue;
