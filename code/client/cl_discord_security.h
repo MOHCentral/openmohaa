@@ -552,6 +552,10 @@ static inline qboolean CL_DiscordSanitizeMapKey(const char *mapname, char *out, 
         return qfalse;
     }
 
+    if (strstr(mapname, "..") != NULL) {
+        return qfalse;
+    }
+
     base = mapname;
     for (p = mapname; *p != '\0'; p++) {
         if (*p == '/' || *p == '\\') {
