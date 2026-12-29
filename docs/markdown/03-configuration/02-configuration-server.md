@@ -164,18 +164,19 @@ Sets how long each round takes, in minutes. Defaults to `0`.
 
 ### `sv_adminFile`
 
-Scoped accounts let operators delegate specific commands without sharing `rconpassword`. The default file is `admins.cfg`. When reading, the server checks `fs_homeconfigpath/<current game directory>/` first and falls back to `fs_basepath/<current game directory>/`. `sv_admin_add` and `sv_admin_del` write to `fs_homeconfigpath/<current game directory>/`. Use a filename without directory components. The server reads this file as data on startup. A missing, empty or malformed file disables login. Legacy Reborn plaintext `admins.ini` files are not loaded automatically; use `sv_admin_add` to create PBKDF2-SHA256 hashed entries.
+Scoped accounts let operators delegate specific commands without sharing `rconpassword`. The default file is `admins.cfg`. When reading, the server checks `fs_homeconfigpath/<current game directory>/` first and falls back to `fs_basepath/<current game directory>/`. `sv_admin_add`, `sv_admin_del`, and `sv_admin_import` write to `fs_homeconfigpath/<current game directory>/`. Use a filename without directory components. The server reads this file as data on startup. A missing, empty or malformed file disables login. Legacy Reborn plaintext `admins.ini` files are not loaded automatically; run `sv_admin_import` to convert them into PBKDF2-SHA256 hashed entries.
 
 Run these commands in the **server console**. Replace the placeholders and use a unique password. Never put the add command in a startup script, launch arguments or userinfo.
 
 ```text
 sv_admin_add moderator <password> 38
+sv_admin_import admins.ini
 sv_admin_list
 sv_admin_reload
 sv_admin_del moderator
 ```
 
-The example grants map change, restart and kick. Add and delete rewrite the account file and revoke active sessions. Reload after editing the file or changing `sv_adminFile`. To rotate a password or change rights from the console, delete and recreate the account. The file accepts up to 64 distinct case-insensitive logins of 1–31 letters, digits, underscores, dots or hyphens. Each line uses this format.
+The example grants map change, restart and kick. `sv_admin_import [filename]` (default `admins.ini`) converts legacy Reborn `login=<name> password=<pw> rights=<mask>` files (and already-hashed entries) into PBKDF2-SHA256 hashed accounts in `sv_adminFile`, including in-place conversion when the filename matches `sv_adminFile` (for example `sv_admin_import admins.cfg`). Add, delete, and import rewrite the account file and revoke active sessions. Reload after editing the file or changing `sv_adminFile`. To rotate a password or change rights from the console, delete and recreate the account. The file accepts up to 64 distinct case-insensitive logins of 1–31 printable non-whitespace ASCII characters (such as clan tags like `[NL]Soldier`, excluding `"`, `\`, `;`, `//`, and `/*`). Each line uses this format (`rights=` is also accepted as an alias for `access=` when reading).
 
 ```text
 login=<name> hash=pbkdf2_sha256:<iterations>:<salt_hex>:<digest_hex> access=<mask>

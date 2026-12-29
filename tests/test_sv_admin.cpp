@@ -315,6 +315,7 @@ static void ConfigLookupAndFeedback()
     ClearLog();
     Console("sv_admin_add owner temporary-fixture 38");
     CHECK(serverLog.find("Cannot edit plaintext") != std::string::npos);
+    CHECK(serverLog.find("sv_admin_import") != std::string::npos);
     {
         std::ifstream file(homePath);
         std::string contents((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -486,6 +487,96 @@ static void Persistence()
     CHECK(!rights && std::ifstream(homePath).peek() == EOF);
 }
 
+static void RebornImportAndLogins()
+{
+    ResetDirs();
+    ClearLog();
+
+    // Reject invalid logins on sv_admin_add.
+    for (auto bad : {"bad;login", "bad//login", "bad/*login", "bad\\login", "bad\"login",
+                     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}) {
+        ClearLog();
+        Console((std::string("sv_admin_add ") + bad + " secret-reborn 38").c_str());
+        CHECK(serverLog.find("Usage:") != std::string::npos);
+    }
+
+    // rights= alias and UTF-8 BOM on line 1 load cleanly.
+    std::string bomEntry = "\xEF\xBB\xBF" + entry;
+    bomEntry.replace(bomEntry.find("access="), 7, "rights=");
+    Load(bomEntry + "16\r\n");
+    now += 60000;
+    CHECK(Client("ad_login mod fixture") && reply.find("Checking") != std::string::npos);
+    SV_AdminFrame();
+    CHECK(rights == 16);
+
+    // Client command path blocks sv_admin_import.
+    ResetDirs();
+    WriteFile(legacyPath,
+        "\xEF\xBB\xBF"
+        "login=marko password=TesT1 rights=16383\r\n"
+        "login=[NL]Soldier password=TesT2 rights=16383\r\n"
+        + entry + "32\r\n");
+    CHECK(Client("sv_admin_import admins.ini") && !std::filesystem::exists(homePath));
+
+    // Convert Reborn admins.ini (BOM + CRLF + clan tag + rights= + pre-hashed).
+    ClearLog();
+    Console("sv_admin_import admins.ini");
+    CHECK(serverLog.find("Imported 3 admin accounts") != std::string::npos);
+    CHECK(serverLog.find("Remove the plaintext file") != std::string::npos);
+    {
+        std::ifstream file(homePath);
+        std::string contents((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        CHECK(contents.find("TesT1") == std::string::npos);
+        CHECK(contents.find("TesT2") == std::string::npos);
+        CHECK(contents.find("login=[NL]Soldier hash=pbkdf2_sha256:600000:") != std::string::npos);
+        CHECK(contents.find("access=16383") != std::string::npos);
+    }
+
+    now += 60000;
+    CHECK(Client("ad_login [NL]Soldier TesT2") && reply.find("Checking") != std::string::npos);
+    SV_AdminFrame();
+    CHECK(rights == 16383);
+
+    // Re-running import skips all duplicates.
+    ClearLog();
+    Console("sv_admin_import admins.ini");
+    CHECK(serverLog.find("Imported 0 admin accounts") != std::string::npos);
+    CHECK(serverLog.find("3 duplicates skipped") != std::string::npos);
+
+    // Malformed import file fails closed with line number and leaves accounts untouched.
+    const std::string badImport = "test_sv_admin_home/main/bad.ini";
+    WriteFile(badImport, "login=good password=TesT3 rights=4\nlogin=bad;name password=TesT3 rights=4\n");
+    ClearLog();
+    Console("sv_admin_import bad.ini");
+    CHECK(serverLog.find("Import failed at line 2") != std::string::npos);
+    ClearLog();
+    Console("sv_admin_list");
+    CHECK(serverLog.find("3 server admin accounts.") != std::string::npos);
+    std::filesystem::remove(badImport);
+
+    // In-place conversion of plaintext admins.cfg.
+    ResetDirs();
+    WriteFile(homePath,
+        "login==[M.A.W]=DoubleKill[CL] password=TesT3 rights=16383\r\n");
+    ClearLog();
+    Console("sv_admin_reload");
+    CHECK(serverLog.find("sv_admin_import admins.cfg") != std::string::npos);
+    ClearLog();
+    Console("sv_admin_import admins.cfg");
+    CHECK(serverLog.find("Imported 1 admin account") != std::string::npos);
+    CHECK(serverLog.find("Remove the plaintext file") == std::string::npos);
+    {
+        std::ifstream file(homePath);
+        std::string contents((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        CHECK(contents.find("TesT3") == std::string::npos);
+        CHECK(contents.find("hash=pbkdf2_sha256:600000:") != std::string::npos);
+    }
+    now += 60000;
+    CHECK(Client("ad_login =[M.A.W]=DoubleKill[CL] TesT3") && reply.find("Checking") != std::string::npos);
+    SV_AdminFrame();
+    CHECK(rights == 16383);
+}
+
 int main()
 {
     ResetDirs();
@@ -505,8 +596,12 @@ int main()
     Sessions();
     Dispatch();
     Persistence();
+    RebornImportAndLogins();
     CHECK(allServerLog.find("fixture") == std::string::npos);
     CHECK(allServerLog.find("temporary-fixture") == std::string::npos);
+    CHECK(allServerLog.find("TesT1") == std::string::npos);
+    CHECK(allServerLog.find("TesT2") == std::string::npos);
+    CHECK(allServerLog.find("TesT3") == std::string::npos);
     std::filesystem::remove_all(homeRoot);
     std::filesystem::remove_all(baseRoot);
     return 0;
