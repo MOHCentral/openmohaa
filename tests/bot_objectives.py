@@ -27,7 +27,12 @@ main local.action local.site local.defender_number:
     if (local.action == "challenge")
     {
         local.defender = getentity local.defender_number
-        local.spawn = local.defender.origin
+        // Use an Axis start from the stock BSP for each approach. Random
+        // starts can put the defender several floors away from the trigger.
+        if (local.site == "v2_explode")
+            local.spawn = ( 1808 2504 -504 )
+        else
+            local.spawn = ( 1744 2832 8 )
         local.health = local.defender.health
 
         // Check both sides of the planter's view for an elevated defender.
@@ -77,6 +82,7 @@ main local.action local.site local.defender_number:
         local.live = (local.bomb.live == 1)
         local.defender notarget 1
         local.defender.origin = local.spawn
+        local.defender.velocity = ( 0 0 0 )
         local.defender.health = local.health
         println "objective test: combat released=" local.released " fired=" local.fired " hit=" local.hit " live=" local.live
         end
