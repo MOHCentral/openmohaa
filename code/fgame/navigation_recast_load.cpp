@@ -712,6 +712,17 @@ NavigationMap::LoadWorldMap
 */
 void NavigationMap::LoadWorldMap(const char *mapname)
 {
+    const cvar_t *customMaps      = gi.Cvar_Get("g_bot_custom_maps", "0", CVAR_LATCH);
+    const bool    legacyRequested = g_navigation_legacy->integer != 0;
+
+    if (legacyRequested && (!customMaps->integer || PathSearch::nodecount > 0)) {
+        // A restart can reuse the previous map's mesh.
+        if (IsValid()) {
+            ClearNavigation();
+        }
+        return;
+    }
+
     RecastBuildContext buildContext;
     int                start, end;
 
@@ -790,6 +801,9 @@ void NavigationMap::LoadWorldMap(const char *mapname)
     end = gi.Milliseconds();
 
     gi.Printf("Recast navigation mesh(es) generated in %.03f seconds\n", (float)((end - start) / 1000.0));
+    if (legacyRequested) {
+        gi.Printf("No legacy path nodes found. Using Recast for bots.\n");
+    }
 
     validNavigation = true;
 }

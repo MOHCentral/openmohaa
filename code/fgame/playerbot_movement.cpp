@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "playerbot.h"
 #include "debuglines.h"
 #include "misc.h"
+#include "navigation_recast_load.h"
 
 static int maxFallHeight = 400;
 
@@ -475,7 +476,7 @@ void BotMovement::MoveOnLadder(FuncLadder *ladder, usercmd_t& botcmd, BotRotatio
     m_bJump = false;
 
     const float gainedHeight = m_bClimbUp ? height - m_fLadderProgressHeight : m_fLadderProgressHeight - height;
-    if (g_navigation_legacy->integer) {
+    if (g_navigation_legacy->integer && !navigationMap.IsValid()) {
         // Legacy paths have no ladder traversal.
         m_ladderMove = LadderMove::Jumping;
     } else if (gainedHeight >= LADDER_PROGRESS_DISTANCE) {

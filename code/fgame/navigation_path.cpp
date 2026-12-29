@@ -34,10 +34,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 IPather *IPather::CreatePather()
 {
-    if (g_navigation_legacy->integer) {
-        return new LegacyPather();
-    }
-
     if (!navigationMap.IsValid()) {
         return new LegacyPather();
     }
