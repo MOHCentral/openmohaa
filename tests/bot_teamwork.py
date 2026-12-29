@@ -10,7 +10,9 @@ import tempfile
 import time
 from typing import NamedTuple
 
-from bot_objectives import Bot, ServerConsole, STOCK_PACKS, expect_cvar
+from bot_objectives import (
+    FIXTURE as OBJECTIVE_FIXTURE, STOCK_PACKS, BombState, Bot, ServerConsole, expect_cvar, wait_for_bomb,
+)
 
 
 CLIENT_SLOTS = 2
@@ -78,25 +80,64 @@ def expect_goal(server, bot, role, site, timeout=10):
     return server.expect(fr"bot objective: {bot.name} {role} {site} \((\d+) units away\)", timeout)
 
 
-def exercise_teamwork(server):
+def exercise_defense(server, planter, defenders):
+    for bot in defenders:
+        server.bot_command(bot, "freezecontrols 1")
+    server.send("g_bot_objective_teamwork 1")
+    server.send("g_bot_objectives 1")
+    site = server.expect(fr"bot objective: {planter.name} plant (\w+) ", 10)[1]
+    server.expect(fr"bot objective: {planter.name} use {site}\b", 125)
+    wait_for_bomb(server, planter, site, live=1)
+
+    # Keep the second site idle so the stock bomb count tracks this defuse.
+    server.bot_command(planter, f"exec bot_objectives_test.scr leave_site {site}")
+    for bot in defenders:
+        server.bot_command(bot, "freezecontrols 0")
+    server.expect("objective test: planter clear of site", 12)
+    start = server.expect(fr"bot objective: (bot\d+) use {site}\b", 40)
+    handler = next(bot for bot in defenders if bot.name == start[1])
+    guard = next(bot for bot in defenders if bot != handler)
+    if f"bot objective: {guard.name} guard {site} " not in server.output():
+        raise AssertionError(f"{guard.name} did not guard {site}")
+    if server.state(handler, site) != BombState(1, 0, 1, 1) or server.state(guard, site) != BombState(1, 0, 1, 0):
+        raise AssertionError("Expected only the assigned defender to hold Use")
+
+    server.bot_command(handler, "hurt 1000")
+    expect_goal(server, guard, "defuse", site)
+    server.expect(fr"bot objective: {guard.name} use {site}\b", 18)
+    if server.state(guard, site) != BombState(1, 0, 1, 1):
+        raise AssertionError("The guard did not take over Use on the live bomb")
+    wait_for_bomb(server, guard, site, live=0)
+    print("PASS the guard takes over from the fallen defender and defuses the live bomb", flush=True)
+
+
+def exercise_teamwork(server, defense):
     server.expect("Server Initialization Complete", 120)
     allies = []
+    axis = []
     for _ in range(3):
         joined = server.expect(r"(bot\d+) has joined the (Allies|Axis)", 30)
         bot = Bot(joined[1], CLIENT_SLOTS + int(joined[1][3:]) - 1)
         if joined[2] == "Allies":
             allies.append(bot)
         else:
-            axis = bot
-    if len(allies) != 2:
-        raise AssertionError(f"Expected two Allies and one Axis bot, got {allies}")
-    first, second = sorted(allies, key=lambda bot: bot.slot)
-    server.expect("waittill trigger ctrlroom_bomb", 30)
+            axis.append(bot)
+    if len(allies) != (1 if defense else 2):
+        raise AssertionError(f"Unexpected team assignment: {allies}, {axis}")
+    # The round can start as soon as both teams are present, before the third join.
+    if "waittill trigger ctrlroom_bomb" not in server.output():
+        server.expect("waittill trigger ctrlroom_bomb", 30)
 
     for name in ("net_enabled", "sv_gamespy", "com_updatecheck_enabled", "g_bot_objective_teamwork"):
         expect_cvar(server, name, 0)
-    for bot in (first, second, axis):
+    for bot in allies + axis:
         server.bot_command(bot, "notarget")
+    if defense:
+        return exercise_defense(server, allies[0], axis)
+
+    first, second = sorted(allies, key=lambda bot: bot.slot)
+    defender = axis[0]
+    for bot in (first, second, defender):
         server.bot_command(bot, "freezecontrols 1")
 
     set_site(server, first, OTHER_SITE, 0)
@@ -127,7 +168,7 @@ def exercise_teamwork(server):
     print("PASS a guard takes over when the handler changes teams", flush=True)
 
     # Give the fixture time to interrupt the actual stock interaction.
-    fixture(server, axis, "duration", value=300)
+    fixture(server, defender, "duration", value=300)
     server.bot_command(first, "freezecontrols 0")
     server.bot_command(second, "freezecontrols 0")
     server.expect(fr"bot objective: {second.name} use {PRIMARY_SITE}\b", 100)
@@ -151,7 +192,7 @@ def exercise_teamwork(server):
     expect_goal(server, first, "plant", PRIMARY_SITE)
     if observe(server, second, alive=0).live:
         raise AssertionError("The handler completed planting before the handoff")
-    fixture(server, axis, "duration", value=50)
+    fixture(server, defender, "duration", value=50)
     server.expect(fr"bot objective: {first.name} use {PRIMARY_SITE}\b", 50)
 
     wait_for_observation(server, first, lambda state: state.live == 1, "plant the bomb", 15)
@@ -171,6 +212,7 @@ def run_server(args, root):
     if "pak6enuk.pk3" in packs:
         (main / "pak6enuk.pk3").symlink_to(packs["pak6enuk.pk3"].resolve())
     (main / "bot_teamwork_test.scr").write_text(FIXTURE, encoding="utf-8")
+    (main / "bot_objectives_test.scr").write_text(OBJECTIVE_FIXTURE, encoding="utf-8")
 
     server = shutil.copy2(args.server, root / args.server.name)
     shutil.copy2(args.game, root / args.game.name)
@@ -188,7 +230,7 @@ def run_server(args, root):
         "sv_numbots": 3,
         "sv_sharedbots": 0,
         "g_bot0_team": "allies",
-        "g_bot1_team": "allies",
+        "g_bot1_team": "axis" if args.defense else "allies",
         "g_bot2_team": "axis",
         "g_bot_weapons": "rifle",
         "g_bot_objectives": 0,
@@ -209,7 +251,7 @@ def run_server(args, root):
     ) as process:
         console = ServerConsole(process, log)
         try:
-            exercise_teamwork(console)
+            exercise_teamwork(console, args.defense)
             console.send("quit")
             if process.wait(timeout=10) != 0:
                 raise AssertionError(console.output()[-5500:])
@@ -224,6 +266,7 @@ if __name__ == "__main__":
     parser.add_argument("--server", required=True, type=Path)
     parser.add_argument("--game", required=True, type=Path)
     parser.add_argument("--data", required=True, type=Path)
+    parser.add_argument("--defense", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="openmohaa-bot-teamwork-") as directory:
         run_server(args, Path(directory))
