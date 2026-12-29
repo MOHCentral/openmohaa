@@ -19,9 +19,11 @@ along with OpenMoHAA source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <map>
@@ -39,9 +41,22 @@ static game_export_t gameExports;
 static int now, rights, kicked = -1;
 static std::map<std::string, xcommand_t> commands;
 static std::vector<std::string> tokens;
-static std::string raw, reply, queued, setting;
-static char filename[] = "test_sv_admin.cfg";
+static std::string raw, reply, queued, setting, serverLog, allServerLog;
+static char filename[] = "admins.cfg";
+static char homeRoot[] = "test_sv_admin_home";
+static char baseRoot[] = "test_sv_admin_base";
+static const std::string homePath = "test_sv_admin_home/main/admins.cfg";
+static const std::string basePath = "test_sv_admin_base/main/admins.cfg";
+static const std::string legacyPath = "test_sv_admin_home/main/admins.ini";
 static cvar_t adminConfig;
+
+static void AppendLog(const char *fmt, va_list ap)
+{
+    char text[1024];
+    Q_vsnprintf(text, sizeof(text), fmt, ap);
+    serverLog += text;
+    allServerLog += text;
+}
 
 extern "C" {
 serverStatic_t svs;
@@ -50,6 +65,38 @@ game_export_t *ge = &gameExports;
 serverBan_t serverBans[SERVER_MAXBANS];
 int serverBansCount;
 
+void QDECL Com_Printf(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    AppendLog(fmt, ap);
+    va_end(ap);
+}
+
+void QDECL Com_DPrintf(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    AppendLog(fmt, ap);
+    va_end(ap);
+}
+
+void QDECL Com_DPrintf2(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    AppendLog(fmt, ap);
+    va_end(ap);
+}
+
+void QDECL Com_Error(int, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    AppendLog(fmt, ap);
+    va_end(ap);
+}
+
 cvar_t *Cvar_Get(const char *name, const char *value, int)
 {
     CHECK(!strcmp(name, "sv_adminFile") && !strcmp(value, "admins.cfg"));
@@ -57,10 +104,29 @@ cvar_t *Cvar_Get(const char *name, const char *value, int)
     return &adminConfig;
 }
 
-char *Cvar_VariableString(const char *) { static char home[] = "."; return home; }
+char *Cvar_VariableString(const char *name)
+{
+    return !strcmp(name, "fs_basepath") ? baseRoot : homeRoot;
+}
 const char *FS_GetCurrentGameDir() { return "main"; }
-char *FS_BuildOSPath(const char *, const char *, const char *) { return filename; }
-qboolean FS_CreatePath(const char *) { return qfalse; }
+char *FS_BuildOSPath(const char *base, const char *game, const char *qpath)
+{
+    static char out[2][MAX_OSPATH];
+    static int toggle;
+    toggle ^= 1;
+    Com_sprintf(out[toggle], sizeof(out[toggle]), "%s/%s/%s", base, game, qpath);
+    return out[toggle];
+}
+qboolean FS_CreatePath(const char *path)
+{
+    std::error_code ec;
+    auto parent = std::filesystem::path(path).parent_path();
+    if (!parent.empty()) {
+        std::filesystem::create_directories(parent, ec);
+        return ec ? qtrue : qfalse;
+    }
+    return qfalse;
+}
 void Cmd_AddCommand(const char *name, xcommand_t fn) { commands[name] = fn; }
 int Sys_Milliseconds() { return now; }
 qboolean Sys_RandomBytes(byte *data, int n)
@@ -192,15 +258,110 @@ static const std::string entry =
     "login=mod hash=pbkdf2_sha256:100000:000102030405060708090a0b0c0d0e0f:"
     "a20061acb94e8a8d2c0c52a898f8e8c604dccef7306c5180d9b2f85a91581452 access=";
 
+static void ClearLog()
+{
+    serverLog.clear();
+}
+
+static void ResetDirs()
+{
+    std::filesystem::remove_all(homeRoot);
+    std::filesystem::remove_all(baseRoot);
+    std::filesystem::create_directories("test_sv_admin_home/main");
+    std::filesystem::create_directories("test_sv_admin_base/main");
+}
+
+static void WriteFile(const std::string& path, const std::string& data)
+{
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+    std::ofstream(path, std::ios::binary) << data;
+}
+
 static void Load(const std::string& data)
 {
-    std::ofstream(filename, std::ios::binary) << data;
+    std::filesystem::remove(basePath);
+    WriteFile(homePath, data);
     Console("sv_admin_reload");
+}
+
+static void ConfigLookupAndFeedback()
+{
+    ResetDirs();
+    ClearLog();
+    Console("sv_admin_reload");
+    CHECK(serverLog.find("not found") != std::string::npos);
+    CHECK(serverLog.find("sv_admin_add") != std::string::npos);
+
+    CHECK(Client("ad_login mod fixture") && reply.find("disabled") != std::string::npos);
+    CHECK(!*Cmd_Argv(2) && !*Cmd_Cmd() && !rights);
+    CHECK(Client("ad_kick other") && reply.find("disabled") != std::string::npos && kicked == -1);
+    CHECK(Client("ad_login mod fixture", 0, false) && reply.empty() && !*Cmd_Argv(2) && !*Cmd_Cmd());
+    clients[0].state = CS_PRIMED;
+    CHECK(Client("ad_login mod fixture") && reply.empty() && !*Cmd_Argv(2) && !*Cmd_Cmd());
+    clients[0].state = CS_ACTIVE;
+
+    WriteFile(legacyPath, "login=mod password=fixture rights=16383\n");
+    ClearLog();
+    Console("sv_admin_reload");
+    CHECK(serverLog.find("Found legacy Reborn") != std::string::npos);
+    CHECK(Client("ad_login mod fixture") && reply.find("disabled") != std::string::npos && !rights);
+    std::filesystem::remove(legacyPath);
+
+    WriteFile(homePath, "login=mod password=fixture access=32\n");
+    ClearLog();
+    Console("sv_admin_reload");
+    CHECK(serverLog.find("plaintext") != std::string::npos);
+    CHECK(Client("ad_login mod fixture") && reply.find("disabled") != std::string::npos && !rights);
+    ClearLog();
+    Console("sv_admin_add owner temporary-fixture 38");
+    CHECK(serverLog.find("Cannot edit plaintext") != std::string::npos);
+    {
+        std::ifstream file(homePath);
+        std::string contents((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        CHECK(contents.find("password=") != std::string::npos);
+    }
+
+    std::filesystem::remove(homePath);
+    WriteFile(basePath, entry + "32\n");
+    ClearLog();
+    Console("sv_admin_reload");
+    CHECK(serverLog.find("Loaded 1 server admin account") != std::string::npos);
+
+    Console("sv_admin_add owner temporary-fixture 38");
+    {
+        std::ifstream homeFile(homePath), baseFile(basePath);
+        std::string line;
+        int homeLines = 0, baseLines = 0;
+        while (std::getline(homeFile, line)) {
+            if (!line.empty()) ++homeLines;
+        }
+        while (std::getline(baseFile, line)) {
+            if (!line.empty()) ++baseLines;
+        }
+        CHECK(homeLines == 2 && baseLines == 1);
+    }
+
+    WriteFile(homePath, entry + "4\n");
+    ClearLog();
+    Console("sv_admin_reload");
+    now += 60000;
+    CHECK(Client("ad_login mod fixture") && reply.find("Checking") != std::string::npos);
+    SV_AdminFrame();
+    CHECK(rights == 4);
+    Console("sv_admin_del mod");
+    CHECK(std::filesystem::exists(homePath) && std::filesystem::file_size(homePath) == 0);
+    ClearLog();
+    Console("sv_admin_reload");
+    CHECK(serverLog.find("has no accounts") != std::string::npos);
+    now += 60000;
 }
 
 static void Sessions()
 {
-    CHECK(Client("ad_login mod fixture") && reply.empty());
+    ResetDirs();
+    ClearLog();
+    Console("sv_admin_reload");
+    CHECK(Client("ad_login mod fixture") && reply.find("disabled") != std::string::npos);
     CHECK(!Client("say ordinary"));
     CHECK(Client("dmmessage 0 ad_login mod fixture") && reply.find("fixture") == std::string::npos);
     CHECK(Client("sv_setadminrights 0 16383") && !rights);
@@ -211,31 +372,36 @@ static void Sessions()
 
     for (auto suffix : std::vector<std::string>{"0", "-1", "16384", "32junk", "32 extra", "32\n" + entry + "16"}) {
         Load(entry + suffix);
-        CHECK(Client("ad_login mod fixture") && reply.empty());
+        CHECK(Client("ad_login mod fixture") && reply.find("disabled") != std::string::npos);
     }
     for (auto bad : {"1000001", "99999", "1234x"}) {
         auto malformed = entry + "32";
         malformed.replace(malformed.find("100000"), 6, bad);
         Load(malformed);
-        CHECK(Client("ad_login mod fixture") && reply.empty());
+        CHECK(Client("ad_login mod fixture") && reply.find("disabled") != std::string::npos);
     }
     Load(entry.substr(0, entry.find(" access=") - 1) + " access=32");
-    CHECK(Client("ad_login mod fixture") && reply.empty());
+    CHECK(Client("ad_login mod fixture") && reply.find("disabled") != std::string::npos);
     Load(entry + "32\n" + std::string(256, '#'));
-    CHECK(Client("ad_login mod fixture") && reply.empty());
+    CHECK(Client("ad_login mod fixture") && reply.find("disabled") != std::string::npos);
     Load("login=mod password=plaintext access=32");
-    CHECK(Client("ad_login mod fixture") && reply.empty());
+    CHECK(Client("ad_login mod fixture") && reply.find("disabled") != std::string::npos);
     Load("# comment\r\n" + entry + "32\r\n");
     CHECK(Client("ad_login mod fixture", 0, false) && reply.empty());
+    for (int i = 0; i < 6; ++i) {
+        CHECK(Client("ad_login") && reply.find("Usage:") != std::string::npos);
+    }
     CHECK(Client("ad_login mod fixture"));
     SV_AdminReset(clients);
     SV_AdminFrame();
     CHECK(!rights);
+    ClearLog();
     for (int i = 0; i < 4; ++i) {
         CHECK(Client(i == 0 ? "ad_login unknown fixture" : "ad_login mod wrong"));
         SV_AdminFrame();
         CHECK(reply.find("Invalid login") != std::string::npos && !rights);
     }
+    CHECK(serverLog.find("failed login attempt") != std::string::npos);
     SV_AdminReset(clients);
     ++clients[0].netchan.remoteAddress.port;
     CHECK(Client("ad_login mod fixture") && reply.find("Too many") != std::string::npos);
@@ -245,15 +411,18 @@ static void Sessions()
     SV_AdminFrame();
     CHECK(Client("ad_clientkick 0", 1) && kicked == -1);
     now += 60000;
+    ClearLog();
     strcpy(clients[0].lastClientCommandString, "AD_LOGIN MOD fixture");
     CHECK(Client("AD_LOGIN MOD fixture"));
     CHECK(!clients[0].lastClientCommandString[0] && !*Cmd_Argv(2) && !*Cmd_Cmd());
     SV_AdminFrame();
     CHECK(rights == 32);
+    CHECK(serverLog.find("logged in as 'mod'") != std::string::npos);
     CHECK(Client("ad_map dm/mohdm1") && queued.empty() && reply.find("denied") != std::string::npos);
     CHECK(Client("ad_clientkickr 1 bad;quit") && kicked == -1);
     CHECK(Client("ad_clientkick 1") && kicked == 1);
     CHECK(Client("ad_logout") && rights == 0);
+    CHECK(serverLog.find("logged out") != std::string::npos);
     CHECK(Client("ad_clientkick 1") && kicked == -1);
     Client("ad_login mod fixture");
     SV_AdminFrame();
@@ -296,13 +465,13 @@ static void Dispatch()
     SV_AdminReset(clients + 1);
     CHECK(!Client("say hi", 1));
     Load("");
-    CHECK(!rights && Client("ad_login mod fixture") && reply.empty());
+    CHECK(!rights && Client("ad_login mod fixture") && reply.find("disabled") != std::string::npos);
 }
 
 static void Persistence()
 {
     Console("sv_admin_add owner temporary-fixture 38");
-    std::ifstream file(filename);
+    std::ifstream file(homePath);
     std::string line;
     std::getline(file, line);
     file.close();
@@ -314,12 +483,12 @@ static void Persistence()
     SV_AdminFrame();
     CHECK(rights == 38);
     Console("sv_admin_del owner");
-    CHECK(!rights && std::ifstream(filename).peek() == EOF);
+    CHECK(!rights && std::ifstream(homePath).peek() == EOF);
 }
 
 int main()
 {
-    std::remove(filename);
+    ResetDirs();
     svs.clients = clients;
     svs.iNumClients = 2;
     sv.state = SS_GAME;
@@ -332,9 +501,13 @@ int main()
     SV_AdminStartup();
     Hashes();
     Permissions();
+    ConfigLookupAndFeedback();
     Sessions();
     Dispatch();
     Persistence();
-    std::remove(filename);
+    CHECK(allServerLog.find("fixture") == std::string::npos);
+    CHECK(allServerLog.find("temporary-fixture") == std::string::npos);
+    std::filesystem::remove_all(homeRoot);
+    std::filesystem::remove_all(baseRoot);
     return 0;
 }

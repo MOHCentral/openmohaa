@@ -29,8 +29,13 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
-#else
+#include <fcntl.h>
+#include <io.h>
 #include <sys/stat.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <arpa/inet.h>
 #endif
 
@@ -115,7 +120,15 @@ static int Decode(const char *hex, byte *bytes, size_t size)
     return 1;
 }
 
-static int ParseAccount(char *line)
+typedef enum {
+    LOAD_OK,
+    LOAD_MISSING,
+    LOAD_INVALID_PATH,
+    LOAD_PLAINTEXT,
+    LOAD_ERROR
+} loadStatus_t;
+
+static int ParseAccount(char *line, int *sawPlaintext)
 {
     char *login = strtok(line, " \t\r\n");
     if (!login || *login == '#' || !strncmp(login, "//", 2)) {
@@ -124,6 +137,12 @@ static int ParseAccount(char *line)
 
     char *hash = strtok(NULL, " \t\r\n");
     char *access = strtok(NULL, " \t\r\n");
+    if ((hash && !strncmp(hash, "password=", 9)) || (access && !strncmp(access, "password=", 9))) {
+        if (sawPlaintext) {
+            *sawPlaintext = 1;
+        }
+        return 0;
+    }
     const char prefix[] = "hash=pbkdf2_sha256:";
     if (count == ADMIN_CAPACITY || strncmp(login, "login=", 6) || !ValidLogin(login + 6)
         || FindAccount(login + 6) || !hash || strncmp(hash, prefix, sizeof(prefix) - 1)
@@ -152,16 +171,23 @@ static int ParseAccount(char *line)
 }
 
 // Do not search downloaded packs, mod search paths or execute the account file.
-static const char *AccountPath(void)
+static int BuildPathForName(const char *root, const char *name, char *out, size_t outSize)
 {
-    const char *name = adminFile->string;
-    const char *home = Cvar_VariableString("fs_homeconfigpath");
-    if (!*home || !*name || *name == '.' || strstr(name, "..") || name[strspn(name, ADMIN_CHARS)]
-        || strlen(name) >= MAX_QPATH
-        || strlen(home) + strlen(FS_GetCurrentGameDir()) + strlen(name) + 8 >= MAX_OSPATH) {
-        return NULL;
+    if (out && outSize) {
+        out[0] = '\0';
     }
-    return FS_BuildOSPath(home, FS_GetCurrentGameDir(), name);
+    if (!root || !*root || !name || !*name || *name == '.' || strstr(name, "..")
+        || name[strspn(name, ADMIN_CHARS)] || strlen(name) >= MAX_QPATH
+        || !out || !outSize
+        || strlen(root) + strlen(FS_GetCurrentGameDir()) + strlen(name) + 8 >= outSize) {
+        return 0;
+    }
+    const char *built = FS_BuildOSPath(root, FS_GetCurrentGameDir(), name);
+    if (!built || !*built || strlen(built) >= outSize) {
+        return 0;
+    }
+    Q_strncpyz(out, built, (int)outSize);
+    return 1;
 }
 
 void SV_AdminSync(client_t *cl)
@@ -202,25 +228,66 @@ static void RevokeAll(void)
 
 // A malformed file fails closed. Never overwrite an unreadable or malformed
 // file from an add/delete command.
-static int Load(void)
+static loadStatus_t Load(char *loadedPath, size_t loadedPathSize, char *fallbackPath, size_t fallbackPathSize)
 {
-    const char *path = AccountPath();
+    char homePath[MAX_OSPATH];
+    char basePath[MAX_OSPATH];
     count = 0;
-    if (!path) {
-        return 0;
+    if (loadedPath && loadedPathSize) {
+        loadedPath[0] = '\0';
     }
-    FILE *file = fopen(path, "rb");
+    if (fallbackPath && fallbackPathSize) {
+        fallbackPath[0] = '\0';
+    }
+    if (!BuildPathForName(Cvar_VariableString("fs_homeconfigpath"), adminFile->string, homePath, sizeof(homePath))) {
+        return LOAD_INVALID_PATH;
+    }
+    if (!BuildPathForName(Cvar_VariableString("fs_basepath"), adminFile->string, basePath, sizeof(basePath))
+#ifdef _WIN32
+        || !Q_stricmp(homePath, basePath)
+#else
+        || !strcmp(homePath, basePath)
+#endif
+    ) {
+        basePath[0] = '\0';
+    }
+    if (loadedPath && loadedPathSize) {
+        Q_strncpyz(loadedPath, homePath, (int)loadedPathSize);
+    }
+    if (fallbackPath && fallbackPathSize) {
+        Q_strncpyz(fallbackPath, basePath, (int)fallbackPathSize);
+    }
+
+    FILE *file = fopen(homePath, "rb");
     if (!file) {
-        return errno == ENOENT;
+        if (errno == ENOENT && basePath[0]) {
+            file = fopen(basePath, "rb");
+            if (file) {
+                if (loadedPath && loadedPathSize) {
+                    Q_strncpyz(loadedPath, basePath, (int)loadedPathSize);
+                }
+            } else if (errno == ENOENT) {
+                return LOAD_MISSING;
+            } else {
+                if (loadedPath && loadedPathSize) {
+                    Q_strncpyz(loadedPath, basePath, (int)loadedPathSize);
+                }
+                return LOAD_ERROR;
+            }
+        } else {
+            return errno == ENOENT ? LOAD_MISSING : LOAD_ERROR;
+        }
     }
+
     char line[256];
     int valid = 1;
+    int sawPlaintext = 0;
     size_t len = 0;
     int c;
     while ((c = fgetc(file)) != EOF) {
         if (c == '\n') {
             line[len] = 0;
-            if (!ParseAccount(line)) {
+            if (!ParseAccount(line, &sawPlaintext)) {
                 valid = 0;
                 break;
             }
@@ -233,29 +300,51 @@ static int Load(void)
         }
     }
     line[len] = 0;
-    if (!valid || ferror(file) || (len && !ParseAccount(line))) {
+    if (!valid || ferror(file) || (len && !ParseAccount(line, &sawPlaintext))) {
         count = 0;
-        valid = 0;
+        fclose(file);
+        return sawPlaintext ? LOAD_PLAINTEXT : LOAD_ERROR;
     }
     fclose(file);
-    return valid;
+    return LOAD_OK;
 }
 
-static int Save(void)
+static int Save(char *savedPath, size_t savedPathSize)
 {
-    const char *path = AccountPath();
+    char path[MAX_OSPATH];
     char temp[MAX_OSPATH];
-    if (!path || FS_CreatePath(path)) {
+    if (savedPath && savedPathSize) {
+        savedPath[0] = '\0';
+    }
+    if (!BuildPathForName(Cvar_VariableString("fs_homeconfigpath"), adminFile->string, path, sizeof(path))
+        || FS_CreatePath(path) || strlen(path) + 5 > sizeof(temp)) {
         return 0;
     }
     snprintf(temp, sizeof(temp), "%s.tmp", path);
-    FILE *file = fopen(temp, "wbx");
-    if (!file) {
+#ifdef _WIN32
+    int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+    if (fd < 0) {
         return 0;
     }
-#ifndef _WIN32
-    if (fchmod(fileno(file), S_IRUSR | S_IWUSR)) {
-        fclose(file);
+    FILE *file = _fdopen(fd, "wb");
+    if (!file) {
+        _close(fd);
+        remove(temp);
+        return 0;
+    }
+#else
+    int fd = open(temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, S_IRUSR | S_IWUSR);
+    if (fd < 0) {
+        return 0;
+    }
+    if (fchmod(fd, S_IRUSR | S_IWUSR)) {
+        close(fd);
+        remove(temp);
+        return 0;
+    }
+    FILE *file = fdopen(fd, "wb");
+    if (!file) {
+        close(fd);
         remove(temp);
         return 0;
     }
@@ -279,6 +368,9 @@ static int Save(void)
 #else
         if (!rename(temp, path)) {
 #endif
+            if (savedPath && savedPathSize) {
+                Q_strncpyz(savedPath, path, (int)savedPathSize);
+            }
             return 1;
         }
     }
@@ -286,13 +378,60 @@ static int Save(void)
     return 0;
 }
 
+static void CheckLegacyRebornFile(const char *primaryPath)
+{
+    static const char *const legacyNames[] = {"admins.ini", "admin.ini"};
+    const char *roots[] = {Cvar_VariableString("fs_homeconfigpath"), Cvar_VariableString("fs_basepath")};
+    for (size_t r = 0; r < ARRAY_LEN(roots); ++r) {
+        for (size_t i = 0; i < ARRAY_LEN(legacyNames); ++i) {
+            if (!Q_stricmp(legacyNames[i], adminFile->string)) {
+                continue;
+            }
+            char candidate[MAX_OSPATH];
+            if (!BuildPathForName(roots[r], legacyNames[i], candidate, sizeof(candidate))) {
+                continue;
+            }
+            FILE *f = fopen(candidate, "rb");
+            if (f) {
+                fclose(f);
+                Com_Printf("Found legacy Reborn '%s', but plaintext admin files are not loaded automatically. Use sv_admin_add to create hashed accounts in '%s'.\n", candidate, primaryPath);
+                return;
+            }
+        }
+    }
+}
+
 static void Reload(void)
 {
+    char loadedPath[MAX_OSPATH];
+    char fallbackPath[MAX_OSPATH];
     RevokeAll();
-    if (!Load()) {
-        Com_Printf("Admin account file invalid or unreadable. Admin login disabled.\n");
-    } else if (count) {
-        Com_Printf("Loaded %d server admin accounts.\n", count);
+    loadStatus_t status = Load(loadedPath, sizeof(loadedPath), fallbackPath, sizeof(fallbackPath));
+    switch (status) {
+    case LOAD_INVALID_PATH:
+        Com_Printf("Admin account file path invalid (sv_adminFile='%s'). Admin login disabled.\n", adminFile->string);
+        break;
+    case LOAD_MISSING:
+        if (fallbackPath[0]) {
+            Com_Printf("Admin account file not found at '%s' or '%s' (sv_adminFile='%s'). Admin login disabled; use sv_admin_add to create accounts.\n", loadedPath, fallbackPath, adminFile->string);
+        } else {
+            Com_Printf("Admin account file '%s' not found (sv_adminFile='%s'). Admin login disabled; use sv_admin_add to create accounts.\n", loadedPath, adminFile->string);
+        }
+        CheckLegacyRebornFile(loadedPath);
+        break;
+    case LOAD_PLAINTEXT:
+        Com_Printf("Admin account file '%s' uses plaintext 'password=' entries, which are not supported. Use sv_admin_add to create hashed accounts. Admin login disabled.\n", loadedPath);
+        break;
+    case LOAD_ERROR:
+        Com_Printf("Admin account file '%s' is invalid or unreadable. Admin login disabled.\n", loadedPath);
+        break;
+    case LOAD_OK:
+        if (count == 0) {
+            Com_Printf("Admin account file '%s' has no accounts. Admin login disabled; use sv_admin_add to create accounts.\n", loadedPath);
+        } else {
+            Com_Printf("Loaded %d server admin account%s from '%s'.\n", count, count == 1 ? "" : "s", loadedPath);
+        }
+        break;
     }
 }
 
@@ -343,8 +482,15 @@ static void Edit(void)
         SV_AdminWipe(&job, sizeof(job));
     }
 
+    char loadedPath[MAX_OSPATH];
+    char savePath[MAX_OSPATH];
     RevokeAll();
-    if (!Load()) {
+    loadStatus_t status = Load(loadedPath, sizeof(loadedPath), NULL, 0);
+    if (status == LOAD_PLAINTEXT) {
+        Com_Printf("Cannot edit plaintext admin file '%s'. Use a hashed sv_adminFile.\n", loadedPath);
+        return;
+    }
+    if (status != LOAD_OK && status != LOAD_MISSING) {
         Com_Printf("Cannot edit invalid or unreadable admin file.\n");
         return;
     }
@@ -362,12 +508,12 @@ static void Edit(void)
         }
         *existing = accounts[--count];
     }
-    if (!Save()) {
-        Load();
+    if (!Save(savePath, sizeof(savePath))) {
+        Load(NULL, 0, NULL, 0);
         Com_Printf("Failed to save admin file.\n");
         return;
     }
-    Com_Printf("Admin account %s %s.\n", login, add ? "added" : "deleted");
+    Com_Printf("Admin account %s %s (%s).\n", login, add ? "added" : "deleted", savePath);
 }
 
 void SV_AdminRegister(void)
@@ -411,6 +557,10 @@ static void Login(client_t *cl)
     session_t *session = &sessions[cl - svs.clients];
     if (session->account || session->job.remaining) {
         Reply(cl, "Already logged in or authenticating. Use ad_logout first.");
+        return;
+    }
+    if (Cmd_Argc() == 1) {
+        Reply(cl, "Usage: ad_login <login> <password>");
         return;
     }
     if (!TakeAttempt(cl->netchan.remoteAddress)) {
@@ -459,8 +609,10 @@ void SV_AdminFrame(void)
             if (match && a) {
                 session->account = a;
                 SV_AdminSync(cl);
+                Com_Printf("Admin: client %d (%s) logged in as '%s' (rights=%d).\n", i, NET_AdrToString(cl->netchan.remoteAddress), a->login, a->rights);
                 Reply(cl, "Logged in.");
             } else {
+                Com_Printf("Admin: failed login attempt from client %d (%s).\n", i, NET_AdrToString(cl->netchan.remoteAddress));
                 Reply(cl, "Invalid login or password.");
             }
         }
@@ -833,21 +985,34 @@ int SV_AdminClientCommand(client_t *cl, int clientOK)
         SV_AdminWipe(cl->lastClientCommandString, sizeof(cl->lastClientCommandString));
     }
     // Always consume the reserved namespace, even when disabled or flooded.
-    int enabled = count && clientOK && sv.state == SS_GAME && cl->state == CS_ACTIVE;
+    int active = clientOK && sv.state == SS_GAME && cl->state == CS_ACTIVE;
     if (!Q_stricmp(cmd, "ad_login")) {
-        if (enabled) {
-            Login(cl);
+        if (active) {
+            if (!count) {
+                Reply(cl, "Admin login is disabled (no admin accounts loaded).");
+                Com_DPrintf("Admin: client %d attempted ad_login while admin login is disabled.\n", (int)(cl - svs.clients));
+            } else {
+                Login(cl);
+            }
         }
         SV_AdminWipe(Cmd_Argv(2), strlen(Cmd_Argv(2)));
         SV_AdminWipe(Cmd_Cmd(), strlen(Cmd_Cmd()));
         return 1;
     }
-    if (!enabled) {
+    if (!active) {
+        return 1;
+    }
+    if (!count) {
+        Reply(cl, "Admin system is disabled (no admin accounts loaded).");
         return 1;
     }
     if (!Q_stricmp(cmd, "ad_logout") && Cmd_Argc() == 1) {
+        int wasLoggedIn = sessions[cl - svs.clients].account != NULL;
         Logout(cl);
         Reply(cl, "Logged out.");
+        if (wasLoggedIn) {
+            Com_Printf("Admin: client %d logged out.\n", (int)(cl - svs.clients));
+        }
         if (!SV_AdminNameAllowed(cl, cl->name)) {
             SV_DropClient(cl, "Name unavailable");
         }
