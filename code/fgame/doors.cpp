@@ -566,6 +566,17 @@ qboolean Door::isCompletelyClosed(void)
     return (state == STATE_CLOSED);
 }
 
+Door *Door::GetClosedUseMaster() const
+{
+    // DoorUse acts on the linked master and can close it if it is already open.
+    if (!master || state != STATE_CLOSED || master->state != STATE_CLOSED || master->locked || locked
+        || !(respondto & TRIGGER_PLAYERS) || health || (spawnflags & (DOOR_AUTO_OPEN | DOOR_TARGETED))) {
+        return nullptr;
+    }
+
+    return master;
+}
+
 void Door::GetIsOpen(Event *ev)
 {
     ev->AddInteger(!isCompletelyClosed());
