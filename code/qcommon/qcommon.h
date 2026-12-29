@@ -789,6 +789,11 @@ fileHandle_t FS_BaseDir_FOpenFileWrite_HomeConfig( const char *filename );
 fileHandle_t FS_BaseDir_FOpenFileWrite_HomeData( const char *filename );
 fileHandle_t FS_BaseDir_FOpenFileWrite_HomeState( const char *filename );
 long		FS_BaseDir_FOpenFileRead( const char *filename, fileHandle_t *fp );
+
+// Returns the file length, or one of these errors with *fp cleared.
+enum { FS_BASEDIR_READ_ERROR = -2, FS_BASEDIR_READ_NOT_FOUND = -1 };
+long		FS_BaseDir_FOpenFileRead_PreferHomeState( const char *filename, fileHandle_t *fp );
+
 void	FS_BaseDir_Rename_HomeData( const char *from, const char *to, qboolean safe );
 void	FS_Rename_HomeData( const char *from, const char *to, qboolean safe );
 qboolean FS_BaseDir_Replace_HomeData( const char *from, const char *to );
