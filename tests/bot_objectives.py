@@ -40,20 +40,24 @@ main local.action local.site local.defender_number:
         local.visible = 0
         local.mins = local.defender.getmins
         local.maxs = local.defender.getmaxs
-        for (local.distance = 88; local.distance >= 56 && !local.visible; local.distance -= 16)
+        // A lower ceiling can block the highest position in the control room.
+        for (local.height = 96; local.height >= 24 && !local.visible; local.height *= 0.5)
         {
-            for (local.offset = -25; local.offset <= 25; local.offset += 50)
+            for (local.distance = 88; local.distance >= 40 && !local.visible; local.distance -= 16)
             {
-                local.yaw = self.angles[1] + local.offset
-                local.position = self.origin + (angles_toforward (0 local.yaw 0)) * local.distance + (0 0 96)
-                if (!(sighttrace (local.position + (0 0 1)) (local.position + (0 0 2)) 1 local.mins local.maxs))
-                    continue
-                local.defender.origin = local.position
-                // Player sight uses the eye position from the latest user command.
-                waitframe
-                local.visible = (self cansee local.defender 80)
-                if (local.visible)
-                    break
+                for (local.offset = -25; local.offset <= 25; local.offset += 50)
+                {
+                    local.yaw = self.angles[1] + local.offset
+                    local.position = self.origin + (angles_toforward (0 local.yaw 0)) * local.distance + (0 0 local.height)
+                    if (!(sighttrace (local.position + (0 0 1)) (local.position + (0 0 2)) 1 local.mins local.maxs))
+                        continue
+                    local.defender.origin = local.position
+                    // Player sight uses the eye position from the latest user command.
+                    waitframe
+                    local.visible = (self cansee local.defender 80)
+                    if (local.visible)
+                        break
+                }
             }
         }
         local.aimed = (self cansee local.defender 20)
