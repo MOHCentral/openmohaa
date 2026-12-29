@@ -849,6 +849,7 @@ public:
     int  GetNumDeaths() const;
     void AddKills(int num);
     void AddDeaths(int num);
+    void AllowedMaps(Event *ev);
     void CallVote(Event *ev);
     void Vote(Event *ev);
     void RetrieveVoteOptions(Event *ev); // Added in 2.0

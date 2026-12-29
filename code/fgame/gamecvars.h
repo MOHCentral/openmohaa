@@ -149,6 +149,8 @@ extern cvar_t *g_healthdrop;
 extern cvar_t *g_healrate;
 
 extern cvar_t *g_allowvote;
+extern cvar_t *g_votetimeout;
+extern cvar_t *g_voteprogress;
 extern cvar_t *g_monitor;
 extern cvar_t *g_monitorNum;
 
