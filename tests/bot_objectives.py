@@ -15,7 +15,7 @@ from typing import NamedTuple
 STOCK_PACKS = tuple(f"pak{i}.pk3" for i in range(6))
 CLIENT_SLOTS = 2
 FIXTURE = """\
-main local.action local.site:
+main local.action local.site local.defender_number:
     if (local.action == "end_round")
     {
         println "objective test: ending round"
@@ -24,6 +24,64 @@ main local.action local.site:
     }
 
     local.bomb = $(local.site)
+    if (local.action == "challenge")
+    {
+        local.defender = getentity local.defender_number
+        local.spawn = local.defender.origin
+        local.health = local.defender.health
+
+        // Check both sides of the planter's view for an elevated defender.
+        // This puts the defender above the direct walking route from the bomb.
+        local.visible = 0
+        local.mins = local.defender.getmins
+        local.maxs = local.defender.getmaxs
+        for (local.distance = 88; local.distance >= 56 && !local.visible; local.distance -= 16)
+        {
+            for (local.offset = -25; local.offset <= 25; local.offset += 50)
+            {
+                local.yaw = self.angles[1] + local.offset
+                local.position = self.origin + (angles_toforward (0 local.yaw 0)) * local.distance + (0 0 96)
+                if (!(sighttrace (local.position + (0 0 1)) (local.position + (0 0 2)) 1 local.mins local.maxs))
+                    continue
+                local.defender.origin = local.position
+                // Player sight uses the eye position from the latest user command.
+                waitframe
+                local.visible = (self cansee local.defender 80)
+                if (local.visible)
+                    break
+            }
+        }
+        local.aimed = (self cansee local.defender 20)
+        println "objective test: contact " local.defender.netname " held=" self.useheld " visible=" local.visible " aimed=" local.aimed
+
+        // Keep a hit from ending the round before the planter can resume.
+        local.defender.health = 1000
+        local.defender notarget 0
+        local.deadline = level.time + 4
+        local.released = 0
+        local.fired = 0
+        while (level.time < local.deadline)
+        {
+            waitframe
+            if (!self.useheld)
+            {
+                local.released = 1
+                if (self.primaryfireheld)
+                    local.fired = 1
+            }
+            if (local.fired && local.defender.health < 1000)
+                break
+        }
+
+        local.hit = (local.defender.health < 1000)
+        local.live = (local.bomb.live == 1)
+        local.defender notarget 1
+        local.defender.origin = local.spawn
+        local.defender.health = local.health
+        println "objective test: combat released=" local.released " fired=" local.fired " hit=" local.hit " live=" local.live
+        end
+    }
+
     if (local.action == "leave_site")
     {
         // Leave the trigger clear for the defender, but don't plant a second bomb.
@@ -122,6 +180,7 @@ def stock_server(server, game, data):
             "sv_maxbots": 2,
             "sv_numbots": 2,
             "sv_sharedbots": 0,
+            "g_bot_weapons": "smg",
             "g_bot_objectives_debug": 1,
             "developer": 1,
             "thereisnomonkey": 1,
@@ -209,8 +268,18 @@ def test_stock_round(server):
 
     server.send("g_bot_objectives 1")
     server.expect(fr"bot objective: {allies.name} use {site}\b", 25)
+    server.bot_command(allies, f"exec bot_objectives_test.scr challenge {site} {axis.slot}")
+    contact = server.expect(fr"objective test: contact {axis.name} held=(\d) visible=(\d) aimed=(\d)")
+    if contact.groups() != ("1", "1", "0"):
+        raise AssertionError(contact[0])
+    combat = server.expect(r"objective test: combat released=(\d) fired=(\d) hit=(\d) live=(\d)")
+    if combat.groups() != ("1", "1", "1", "0"):
+        raise AssertionError(combat[0])
+    print("PASS planter released Use and shot a visible Axis defender", flush=True)
+
+    server.expect(fr"bot objective: {allies.name} use {site}\b", 25)
     wait_for_bomb(server, allies, site, live=1)
-    print(f"PASS Allies navigated from spawn and planted {site} via the stock trigger", flush=True)
+    print(f"PASS Allies navigated from spawn, resumed planting and armed {site} via the stock trigger", flush=True)
 
     server.bot_command(allies, f"exec bot_objectives_test.scr leave_site {site}")
     server.bot_command(axis, "freezecontrols 0")
