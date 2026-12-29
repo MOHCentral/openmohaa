@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // playerbot_rotation.cpp: Manages bot rotation
 
 #include "playerbot.h"
+#include "g_bot.h"
 
 BotRotation::BotRotation()
 {
@@ -55,6 +56,7 @@ float AngleDifference(float ang1, float ang2)
 
 void BotRotation::TurnThink(usercmd_t& botcmd, usereyes_t& eyeinfo)
 {
+    const float turnScale = bot_preferences::GetSkillSettings(G_GetBotSkillValue(controlledEntity->edict)).turn;
     float diff;
     float deltaDiff;
     float factor;
@@ -65,10 +67,10 @@ void BotRotation::TurnThink(usercmd_t& botcmd, usereyes_t& eyeinfo)
     float speed;
     int   i;
 
-    factor      = 1.0;
-    maxChange   = Q_max(360, g_bot_turn_speed->integer);
+    factor      = turnScale;
+    maxChange   = Q_max(360.0f, g_bot_turn_speed->value) * turnScale;
     minChange   = 20;
-    changeSpeed = g_bot_turn_speed->integer;
+    changeSpeed = g_bot_turn_speed->value * turnScale;
 
     if (m_vTargetAng[PITCH] > 180) {
         m_vTargetAng[PITCH] -= 360;
