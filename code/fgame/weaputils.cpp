@@ -1351,8 +1351,9 @@ void Projectile::SetCanHitOwner(Event *ev)
 
 void Projectile::ClearOwner(Event *ev)
 {
-    this->owner       = ENTITYNUM_NONE;
-    edict->r.ownerNum = ENTITYNUM_NONE;
+    this->owner            = ENTITYNUM_NONE;
+    edict->r.ownerNum      = ENTITYNUM_NONE;
+    m_bRemoveWhenOwnerNull = false;
 }
 
 void Projectile::RemoveWhenStopped(Event *ev)
@@ -1596,6 +1597,7 @@ Explosion::Explosion()
     flash_a            = 0;
     flash_radius       = 0;
     radius             = 0;
+    radius_damage      = 0;
     constant_damage    = false;
     damage_every_frame = false;
     flash_time         = 0;
@@ -3112,6 +3114,11 @@ void RadiusDamage(
             || G_SightTrace(
                 origin, vec_zero, vec_zero, ent->centroid, inflictor, ent, MASK_EXPLOSION, false, "RadiusDamage"
             )) {
+            float ent_knockback = knockback;
+
+            org = ent->centroid;
+            dir = org - origin;
+
             if (constant_damage) {
                 points = damage;
             } else {
@@ -3127,9 +3134,6 @@ void RadiusDamage(
                     ent_rad = fabs(ent->maxs[2] - ent->mins[2]);
                 }
 
-                org = ent->centroid;
-                dir = org - origin;
-
                 dist = dir.length() - ent_rad;
                 if (dist < 0.0f) {
                     dist = 0.0f;
@@ -3137,14 +3141,14 @@ void RadiusDamage(
 
                 points = damage - damage * (dist / radius);
 
-                knockback -= knockback * (dist / radius);
+                ent_knockback -= ent_knockback * (dist / radius);
 
                 if (points < 0) {
                     points = 0;
                 }
 
-                if (knockback < 0) {
-                    knockback = 0;
+                if (ent_knockback < 0) {
+                    ent_knockback = 0;
                 }
             }
 
@@ -3154,7 +3158,7 @@ void RadiusDamage(
             }
 
             if (points > 0) {
-                ent->Damage(inflictor, attacker, points, org, dir, vec_zero, knockback, DAMAGE_RADIUS, mod);
+                ent->Damage(inflictor, attacker, points, org, dir, vec_zero, ent_knockback, DAMAGE_RADIUS, mod);
 
                 if (g_gametype->integer == GT_SINGLE_PLAYER && weap) {
                     if (ent->IsSubclassOfPlayer() || ent->IsSubclassOfVehicle() || ent->IsSubclassOfVehicleTank()

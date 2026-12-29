@@ -380,7 +380,9 @@ float CM_CheckTerrainPlane(const pointtrace_t *pt, vec4_t plane)
         }
     } else { // leave
         f = (d1 + SURFACE_CLIP_EPSILON) / (d1 - d2);
-        if (f > 1) {
+        if (f < 0) {
+            f = 0;
+        } else if (f > 1) {
             f = 1;
         }
     }
@@ -578,6 +580,7 @@ float CM_CheckTerrainTriSphere(pointtrace_t *pt, float x0, float y0, int iPlane)
     float    fMaxFraction;
     float    d1, d2;
     float    fSpherePlane;
+    float    contactSign;
     int      eMode;
     qboolean bFitsX, bFitsY;
     qboolean bFitsDiag;
@@ -598,6 +601,11 @@ float CM_CheckTerrainTriSphere(pointtrace_t *pt, float x0, float y0, int iPlane)
         return pt->tw->trace.fraction;
     }
 
+    // Moving away from or parallel to the surface while the center is on/above it.
+    if (d1 >= 0 && d2 >= d1) {
+        return pt->tw->trace.fraction;
+    }
+
 #if 0
     if (d1 <= d2) {
         return pt->tw->trace.fraction;
@@ -612,32 +620,41 @@ float CM_CheckTerrainTriSphere(pointtrace_t *pt, float x0, float y0, int iPlane)
     }
 #endif
 
-    fMaxFraction            = SURFACE_CLIP_EPSILON / (d1 - d2);
-    pt->fSurfaceClipEpsilon = fMaxFraction;
-
     // Fixed in OPM
     //  Also check when leaving the terrain (usually from below).
     // crosses face
-    if (d1 > d2) { // enter
-        fSpherePlane = (d1 - sphere.radius) / (d1 - d2) - fMaxFraction;
+    if (d1 > d2) { // enter from above
+        fMaxFraction            = SURFACE_CLIP_EPSILON / (d1 - d2);
+        pt->fSurfaceClipEpsilon = fMaxFraction;
+        fSpherePlane            = (d1 - sphere.radius) / (d1 - d2) - fMaxFraction;
 
         if (fSpherePlane < 0) {
             fSpherePlane = 0;
         }
-    } else {
-        fSpherePlane = (d1 + sphere.radius) / (d1 - d2) - fMaxFraction;
+        contactSign = -sphere.radius;
+    } else if (d2 > d1) { // leave from below (d1 < 0)
+        fMaxFraction            = SURFACE_CLIP_EPSILON / (d2 - d1);
+        pt->fSurfaceClipEpsilon = fMaxFraction;
+        fSpherePlane            = (-d1 - sphere.radius) / (d2 - d1) - fMaxFraction;
 
-        if (fSpherePlane > 1) {
+        if (fSpherePlane < 0) {
+            fSpherePlane = 0;
+        } else if (fSpherePlane > 1) {
             fSpherePlane = 1;
         }
+        contactSign = sphere.radius;
+    } else { // d1 == d2 with -sphere.radius < d1 < 0
+        pt->fSurfaceClipEpsilon = 0;
+        fSpherePlane            = 0;
+        contactSign             = sphere.radius;
     }
 
     if (fSpherePlane >= pt->tw->trace.fraction) {
         return pt->tw->trace.fraction;
     }
 
-    d1 = (pt->vEnd[0] - pt->vStart[0]) * fSpherePlane + pt->vEnd[0] - sphere.radius * plane[0] - x0;
-    d2 = (pt->vEnd[1] - pt->vStart[1]) * fSpherePlane + pt->vEnd[1] - sphere.radius * plane[1] - y0;
+    d1 = (pt->vEnd[0] - pt->vStart[0]) * fSpherePlane + pt->vStart[0] + contactSign * plane[0] - x0;
+    d2 = (pt->vEnd[1] - pt->vStart[1]) * fSpherePlane + pt->vStart[1] + contactSign * plane[1] - y0;
 
     eMode = pt->tc->squares[pt->i][pt->j].eMode;
 
@@ -808,15 +825,88 @@ qboolean CM_ValidateTerrainCollidePointTri(const pointtrace_t *pt, int eMode, fl
 
 /*
 ====================
+CM_TestTerrainPlaneTri
+====================
+*/
+static qboolean CM_TestTerrainPlaneTri(const pointtrace_t *pt, vec4_t plane, int triMode, float *outFrac)
+{
+    float d1, d2;
+    float enterFrac;
+    float validateFrac;
+
+    d1 = DotProduct(pt->vStart, plane) - plane[3];
+    d2 = DotProduct(pt->vEnd, plane) - plane[3];
+
+    if (d1 > 0 && (d2 >= SURFACE_CLIP_EPSILON || d2 >= d1)) {
+        return qfalse;
+    }
+
+    if (d1 <= 0 && d2 <= 0) {
+        if (d1 < -32 && d2 < -32) {
+            return qfalse;
+        }
+
+        if (0 >= pt->tw->trace.fraction) {
+            return qfalse;
+        }
+
+        if ((d1 >= -32 && CM_ValidateTerrainCollidePointTri(pt, triMode, 0))
+            || (d2 >= -32 && CM_ValidateTerrainCollidePointTri(pt, triMode, 1))) {
+            *outFrac = 0;
+            return qtrue;
+        }
+
+        return qfalse;
+    } else if (d1 > d2) {
+        enterFrac = (d1 - SURFACE_CLIP_EPSILON) / (d1 - d2);
+        if (enterFrac < 0) {
+            enterFrac = 0;
+        }
+        validateFrac = d1 / (d1 - d2);
+        if (validateFrac < 0) {
+            validateFrac = 0;
+        } else if (validateFrac > 1) {
+            validateFrac = 1;
+        }
+    } else {
+        enterFrac = (d1 + SURFACE_CLIP_EPSILON) / (d1 - d2);
+        if (enterFrac < 0) {
+            enterFrac = 0;
+        } else if (enterFrac > 1) {
+            enterFrac = 1;
+        }
+        validateFrac = d1 / (d1 - d2);
+        if (validateFrac < 0) {
+            validateFrac = 0;
+        } else if (validateFrac > 1) {
+            validateFrac = 1;
+        }
+    }
+
+    if (enterFrac >= pt->tw->trace.fraction) {
+        return qfalse;
+    }
+
+    if (!CM_ValidateTerrainCollidePointTri(pt, triMode, validateFrac)) {
+        return qfalse;
+    }
+
+    *outFrac = enterFrac;
+    return qtrue;
+}
+
+/*
+====================
 CM_TestTerrainCollideSquare
 ====================
 */
 qboolean CM_TestTerrainCollideSquare(const pointtrace_t *pt)
 {
-    float *plane;
-    float  frac0;
-    float  enterFrac;
-    int    eMode;
+    float   *plane;
+    float    enterFrac;
+    int      eMode;
+    int      triMode0, triMode1;
+    qboolean hit = qfalse;
 
     eMode = pt->tc->squares[pt->i][pt->j].eMode;
 
@@ -824,34 +914,30 @@ qboolean CM_TestTerrainCollideSquare(const pointtrace_t *pt)
         return qfalse;
     }
 
-    if (eMode >= 0 && eMode <= 2) {
-        enterFrac = CM_CheckTerrainPlane(pt, pt->tc->squares[pt->i][pt->j].plane[0]);
+    if (eMode == 1 || eMode == 2) {
+        triMode0 = ((pt->i + pt->j) & 1) ? 3 : 4;
+        triMode1 = ((pt->i + pt->j) & 1) ? 6 : 5;
 
-        plane = pt->tc->squares[pt->i][pt->j].plane[1];
-        frac0 = CM_CheckTerrainPlane(pt, plane);
-
-        if (eMode == 2) {
-            if (enterFrac > frac0) {
-                enterFrac = frac0;
-            }
-        } else {
-            if (enterFrac < frac0) {
-                enterFrac = frac0;
-            }
-        }
-
-        if (enterFrac < pt->tw->trace.fraction && CM_ValidateTerrainCollidePointSquare(pt, enterFrac)) {
+        plane = pt->tc->squares[pt->i][pt->j].plane[0];
+        if (CM_TestTerrainPlaneTri(pt, plane, triMode0, &enterFrac)) {
             pt->tw->trace.fraction = enterFrac;
             VectorCopy(plane, pt->tw->trace.plane.normal);
             pt->tw->trace.plane.dist = plane[3];
-            return qtrue;
+            hit                      = qtrue;
         }
-    } else {
-        plane     = pt->tc->squares[pt->i][pt->j].plane[0];
-        enterFrac = CM_CheckTerrainPlane(pt, plane);
 
-        if (enterFrac < pt->tw->trace.fraction
-            && CM_ValidateTerrainCollidePointTri(pt, pt->tc->squares[pt->i][pt->j].eMode, enterFrac)) {
+        plane = pt->tc->squares[pt->i][pt->j].plane[1];
+        if (CM_TestTerrainPlaneTri(pt, plane, triMode1, &enterFrac)) {
+            pt->tw->trace.fraction = enterFrac;
+            VectorCopy(plane, pt->tw->trace.plane.normal);
+            pt->tw->trace.plane.dist = plane[3];
+            hit                      = qtrue;
+        }
+
+        return hit;
+    } else {
+        plane = pt->tc->squares[pt->i][pt->j].plane[0];
+        if (CM_TestTerrainPlaneTri(pt, plane, eMode, &enterFrac)) {
             pt->tw->trace.fraction = enterFrac;
             VectorCopy(plane, pt->tw->trace.plane.normal);
             pt->tw->trace.plane.dist = plane[3];
@@ -1484,15 +1570,15 @@ qboolean CM_SightTraceThroughTerrainCollide(traceWork_t *tw, terrainCollide_t *t
     pointtrace_t pt;
 
     if (tw->bounds[0][0] >= tc->vBounds[1][0] || tw->bounds[1][0] <= tc->vBounds[0][0]) {
-        return qfalse;
+        return qtrue;
     }
 
     if (tw->bounds[0][1] >= tc->vBounds[1][1] || tw->bounds[1][1] <= tc->vBounds[0][1]) {
-        return qfalse;
+        return qtrue;
     }
 
     if (tw->bounds[0][2] >= tc->vBounds[1][2] || tw->bounds[1][2] <= tc->vBounds[0][2]) {
-        return qfalse;
+        return qtrue;
     }
 
     pt.tw = tw;
