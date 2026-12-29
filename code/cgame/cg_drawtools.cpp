@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // Some tools used to drawing 2d stuff
 
 #include "cg_local.h"
+#include "cg_zoom_overlay.h"
 
 /*
 ================
@@ -494,13 +495,11 @@ void CG_DrawOverlayFullScreen(qhandle_t handle, float fAlpha)
 
 void CG_DrawZoomOverlay()
 {
-    static int   zoomType;
-    static float fAlpha;
-    const char  *weaponstring;
-    qboolean     bDrawOverlay;
+    const char      *weaponstring;
+    ZoomOverlayType  zoomType;
+    char             customShaderName[MAX_QPATH];
 
     weaponstring = "";
-    bDrawOverlay = qtrue;
 
     if (!cg.snap) {
         return;
@@ -510,47 +509,71 @@ void CG_DrawZoomOverlay()
         weaponstring = CG_ConfigString(CS_WEAPONS + cg.snap->ps.activeItems[1]);
     }
 
-    if (!Q_stricmp(weaponstring, "Spy Camera")) {
-        zoomType = 2;
-    } else if (!Q_stricmp(weaponstring, "Binoculars")) {
-        zoomType = 3;
-    } else {
-        if (cg.snap->ps.stats[STAT_INZOOM] && cg.snap->ps.stats[STAT_INZOOM] <= 30) {
-            if (!Q_stricmp(weaponstring, "KAR98 - Sniper")) {
-                zoomType = 1;
-            } else {
-                zoomType = 0;
+    // The item name is already sent in CS_WEAPONS. A matching optional shader
+    // lets custom items use their own artwork without changing the protocol.
+    if (cg.snap->ps.stats[STAT_INZOOM] > 0 && cg.snap->ps.stats[STAT_INZOOM] <= 30
+        && !CG_ZoomItemNameEquals(weaponstring, "Spy Camera")
+        && !CG_ZoomItemNameEquals(weaponstring, "Binoculars")
+        && !CG_ZoomItemNameEquals(weaponstring, "KAR98 - Sniper")) {
+        if (Q_stricmp(cg.zoomOverlayItem, weaponstring)) {
+            Q_strncpyz(cg.zoomOverlayItem, weaponstring, sizeof(cg.zoomOverlayItem));
+            cg.customZoomOverlayShader = 0;
+            if (CG_BuildZoomOverlayName(weaponstring, customShaderName, sizeof(customShaderName))) {
+                cg.customZoomOverlayShader = cgi.R_RegisterShaderNoMip(customShaderName);
             }
-        } else {
-            bDrawOverlay = qfalse;
         }
     }
 
-    if (bDrawOverlay) {
-        fAlpha += cg.frametime * 0.015;
-        if (fAlpha > 1.0) {
-            fAlpha = 1.0;
+    zoomType = CG_SelectZoomOverlay(
+        weaponstring, cg.snap->ps.stats[STAT_INZOOM], cg.customZoomOverlayShader != 0
+    );
+
+    if (zoomType != ZoomOverlayType::None) {
+        cg.zoomOverlayType = static_cast<int>(zoomType);
+        cg.zoomOverlayAlpha += cg.frametime * 0.015;
+        if (cg.zoomOverlayAlpha > 1.0) {
+            cg.zoomOverlayAlpha = 1.0;
         }
     } else {
-        fAlpha -= cg.frametime * 0.015;
-        if (fAlpha < 0.0) {
-            fAlpha = 0.0;
+        cg.zoomOverlayAlpha -= cg.frametime * 0.015;
+        if (cg.zoomOverlayAlpha < 0.0) {
+            cg.zoomOverlayAlpha = 0.0;
         }
 
-        if (!fAlpha) {
+        if (!cg.zoomOverlayAlpha) {
             return;
         }
     }
 
-    switch (zoomType) {
-    case 1:
-        CG_DrawOverlayTopBottom(cgs.media.kar98TopOverlayShader, cgs.media.kar98BottomOverlayShader, fAlpha);
+    switch (static_cast<ZoomOverlayType>(cg.zoomOverlayType)) {
+    case ZoomOverlayType::Kar98:
+        if (cgs.media.kar98TopOverlayShader && cgs.media.kar98BottomOverlayShader) {
+            CG_DrawOverlayTopBottom(
+                cgs.media.kar98TopOverlayShader, cgs.media.kar98BottomOverlayShader, cg.zoomOverlayAlpha
+            );
+            break;
+        }
+        CG_DrawOverlayMiddle(cgs.media.zoomOverlayShader, cg.zoomOverlayAlpha);
         break;
-    case 3:
-        CG_DrawOverlayFullScreen(cgs.media.binocularsOverlayShader, fAlpha);
+    case ZoomOverlayType::Binoculars:
+        if (cgs.media.binocularsOverlayShader) {
+            CG_DrawOverlayFullScreen(cgs.media.binocularsOverlayShader, cg.zoomOverlayAlpha);
+        } else {
+            CG_DrawOverlayMiddle(cgs.media.zoomOverlayShader, cg.zoomOverlayAlpha);
+        }
+        break;
+    case ZoomOverlayType::SpyCamera:
+        if (cgs.media.cameraOverlayShader) {
+            CG_DrawOverlayFullScreen(cgs.media.cameraOverlayShader, cg.zoomOverlayAlpha);
+        } else {
+            CG_DrawOverlayMiddle(cgs.media.zoomOverlayShader, cg.zoomOverlayAlpha);
+        }
+        break;
+    case ZoomOverlayType::Custom:
+        CG_DrawOverlayFullScreen(cg.customZoomOverlayShader, cg.zoomOverlayAlpha);
         break;
     default:
-        CG_DrawOverlayMiddle(cgs.media.zoomOverlayShader, fAlpha);
+        CG_DrawOverlayMiddle(cgs.media.zoomOverlayShader, cg.zoomOverlayAlpha);
         break;
     }
 }
