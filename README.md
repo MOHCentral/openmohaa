@@ -1,10 +1,12 @@
 # OpenMoHAA (MOHCentral Fork)
 
-[![Build](https://github.com/MOHCentral/openmohaa/actions/workflows/branches-build.yml/badge.svg?branch=main)](https://github.com/MOHCentral/openmohaa/actions/workflows/branches-build.yml) [![Release](https://img.shields.io/github/v/release/MOHCentral/openmohaa?include_prereleases)](https://github.com/MOHCentral/openmohaa/releases) [![Downloads](https://img.shields.io/github/downloads/MOHCentral/openmohaa/total)](https://github.com/MOHCentral/openmohaa/releases)
+[![Build](https://github.com/MOHCentral/openmohaa/actions/workflows/branches-build.yml/badge.svg?branch=main)](https://github.com/MOHCentral/openmohaa/actions/workflows/branches-build.yml) [![Unit Tests](https://github.com/MOHCentral/openmohaa/actions/workflows/unit-testing.yml/badge.svg?branch=main)](https://github.com/MOHCentral/openmohaa/actions/workflows/unit-testing.yml) [![CodeQL](https://github.com/MOHCentral/openmohaa/actions/workflows/main-codeql.yml/badge.svg?branch=main)](https://github.com/MOHCentral/openmohaa/actions/workflows/main-codeql.yml) [![Publish Release](https://github.com/MOHCentral/openmohaa/actions/workflows/publish-release.yml/badge.svg)](https://github.com/MOHCentral/openmohaa/actions/workflows/publish-release.yml) [![Generate Documentation](https://github.com/MOHCentral/openmohaa/actions/workflows/doxygen-publish.yml/badge.svg)](https://github.com/MOHCentral/openmohaa/actions/workflows/doxygen-publish.yml)
 
-![License](https://img.shields.io/github/license/MOHCentral/openmohaa) ![Commits](https://img.shields.io/github/commit-activity/t/MOHCentral/openmohaa)
+[![Release](https://img.shields.io/github/v/release/MOHCentral/openmohaa?include_prereleases)](https://github.com/MOHCentral/openmohaa/releases) [![Release Date](https://img.shields.io/github/release-date/MOHCentral/openmohaa)](https://github.com/MOHCentral/openmohaa/releases) [![Downloads](https://img.shields.io/github/downloads/MOHCentral/openmohaa/total)](https://github.com/MOHCentral/openmohaa/releases) [![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-blue)](docs/markdown/01-intro/01-installation.md) [![License](https://img.shields.io/github/license/MOHCentral/openmohaa)](COPYING.txt)
 
-[![Discord](https://img.shields.io/discord/596049712579215361?logo=discord&logoColor=white&color=5865F2)](https://discord.gg/NYtH58R)
+[![Stars](https://img.shields.io/github/stars/MOHCentral/openmohaa?style=flat)](https://github.com/MOHCentral/openmohaa/stargazers) [![Forks](https://img.shields.io/github/forks/MOHCentral/openmohaa?style=flat)](https://github.com/MOHCentral/openmohaa/forks) [![Contributors](https://img.shields.io/github/contributors/MOHCentral/openmohaa)](https://github.com/MOHCentral/openmohaa/graphs/contributors) [![Open Issues](https://img.shields.io/github/issues/MOHCentral/openmohaa)](https://github.com/MOHCentral/openmohaa/issues) [![Open PRs](https://img.shields.io/github/issues-pr/MOHCentral/openmohaa)](https://github.com/MOHCentral/openmohaa/pulls) [![Discord](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FPFUhAdv5qU%3Fwith_counts%3Dtrue&query=%24.approximate_presence_count&suffix=%20online&label=discord&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/PFUhAdv5qU)
+
+[![Last Commit](https://img.shields.io/github/last-commit/MOHCentral/openmohaa/main)](https://github.com/MOHCentral/openmohaa/commits/main) [![Commit Activity](https://img.shields.io/github/commit-activity/m/MOHCentral/openmohaa)](https://github.com/MOHCentral/openmohaa/graphs/commit-activity) [![Commits](https://img.shields.io/github/commit-activity/t/MOHCentral/openmohaa)](https://github.com/MOHCentral/openmohaa/commits/main) [![Ahead of Upstream](https://img.shields.io/github/commits-difference/MOHCentral/openmohaa?base=openmoh%3Amain&head=main&label=ahead%20of%20upstream)](https://github.com/MOHCentral/openmohaa/compare/openmoh:openmohaa:main...main) [![Top Language](https://img.shields.io/github/languages/top/MOHCentral/openmohaa)](https://github.com/MOHCentral/openmohaa) [![Repo Size](https://img.shields.io/github/repo-size/MOHCentral/openmohaa)](https://github.com/MOHCentral/openmohaa)
 
 ![logo](misc/openmohaa-text-sm.png)
 
@@ -111,7 +113,7 @@ On Windows, passing `-DBUILD_GITHUB_UPDATE_WRAPPER=ON` to CMake builds `openmoha
 > [!NOTE]
 > OpenMoHAA has not reached version 1.0.0 yet. Features and bug fixes land frequently, and behavior can change between builds.
 
-- For issues specific to this fork or its releases, open an [issue on MOHCentral/openmohaa](https://github.com/MOHCentral/openmohaa/issues).
+- For issues specific to this fork or its releases, open an [issue on MOHCentral/openmohaa](https://github.com/MOHCentral/openmohaa/issues) or ask in the [MOH-Central Discord](https://discord.gg/PFUhAdv5qU).
 - For upstream engine issues, see [openmoh/openmohaa](https://github.com/openmoh/openmohaa/issues) or ask in the [OpenMoHAA Discord](https://discord.gg/NYtH58R).
 
 ## Additional documentation
@@ -165,12 +167,21 @@ Host your own [OpenMoHAA server](docs/markdown/02-running/02-running-server.md) 
 - [Libvorbis](https://xiph.org/vorbis/)
 - [Libopus](https://opus-codec.org/)
 
+## Contributors
+
+<a href="https://github.com/MOHCentral/openmohaa/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=MOHCentral/openmohaa" alt="Contributors" />
+</a>
+
+*GitHub hides the sidebar Contributors widget on forks, so this grid pulls directly from the repository's [contributors graph](https://github.com/MOHCentral/openmohaa/graphs/contributors).*
+
 ## Resources
 
 - [MOHCentral/openmohaa (this fork)](https://github.com/MOHCentral/openmohaa)
+- [MOH-Central Discord](https://discord.gg/PFUhAdv5qU)
 - [openmoh/openmohaa (upstream)](https://github.com/openmoh/openmohaa)
 - [MOH-DB](https://www.moh-db.com/)
 - [333networks](https://333networks.com/)
 - [ModDB](https://www.moddb.com/games/medal-of-honor-allied-assault)
 - [GameBanana](https://gamebanana.com/games/720)
-- [OpenMoHAA Discord](https://discord.gg/NYtH58R)
+- [OpenMoHAA Discord (upstream)](https://discord.gg/NYtH58R)
