@@ -251,10 +251,13 @@ def test_stock_round(server):
     server.send("g_bot_objectives 1")
 
     goal = server.expect(fr"bot objective: {allies.name} plant (\w+) \((\d+) units away\)", 10)
-    site = goal[1]
     if int(goal[2]) <= 128:
         raise AssertionError(goal[0])
-    server.expect(fr"bot objective: {allies.name} use {site}\b", 125)
+    # A path retry can change sites before the first press. Interrupt that
+    # press before the planter has time to arm either bomb.
+    site = server.expect(fr"bot objective: {allies.name} use (\w+)\b", 125)[1]
+    if site != goal[1] and not re.search(fr"bot objective: {allies.name} plant {site}\b", server.output()):
+        raise AssertionError(f"Used {site} without selecting a new planting goal")
     state = server.state(allies, site)
     if state != BombState(0, 0, 0, 1):
         raise AssertionError(state)
