@@ -73,6 +73,7 @@ BotController::BotController()
     m_iLastSeenTime       = 0;
     m_iLastUnseenTime     = 0;
     m_iLastBurstTime      = 0;
+    m_iLastAimTime        = 0;
 
     m_iNextTauntTime = 0;
 
@@ -102,10 +103,10 @@ void BotController::Init(void)
     }
 
     InitState_Attack(&botfuncs[0]);
-    InitState_Curious(&botfuncs[1]);
-    InitState_Grenade(&botfuncs[2]);
-    InitState_Idle(&botfuncs[3]);
-    //InitState_Weapon(&botfuncs[4]);
+    InitState_Objective(&botfuncs[1]);
+    InitState_Curious(&botfuncs[2]);
+    InitState_Grenade(&botfuncs[3]);
+    InitState_Idle(&botfuncs[4]);
 }
 
 void BotController::GetUsercmd(usercmd_t *ucmd)
@@ -123,41 +124,47 @@ void BotController::UpdateBotStates(void)
     m_botCmd.serverTime = level.svsTime;
 
     if (g_bot_manualmove->integer) {
+        ResetObjectiveGoal();
         m_botCmd.buttons = 0;
         m_botCmd.forwardmove = m_botCmd.rightmove = m_botCmd.upmove = 0;
         return;
     }
 
     if (!controlledEnt->client->pers.dm_primary[0]) {
-        Event *event;
-
-        //
-        // Primary weapon
-        //
-        event = new Event(EV_Player_PrimaryDMWeapon);
-        event->AddString("auto");
-
-        controlledEnt->ProcessEvent(event);
+        ChoosePrimaryWeapon();
     }
 
     if (controlledEnt->GetTeam() == TEAM_NONE || controlledEnt->GetTeam() == TEAM_SPECTATOR) {
+        ResetObjectiveGoal();
         float time;
 
         // Add some delay to avoid telefragging
         time = controlledEnt->entnum / 20.0;
 
-        if (controlledEnt->EventPending(EV_Player_AutoJoinDMTeam)) {
+        if (controlledEnt->EventPending(EV_Player_AutoJoinDMTeam)
+            || controlledEnt->EventPending(EV_Player_JoinDMTeam)) {
             return;
         }
 
-        //
-        // Team
-        //
+        const bot_preferences::TeamPreference preference = G_GetBotTeamPreference(controlledEnt->edict);
+        if (g_gametype->integer >= GT_TEAM && preference != bot_preferences::PREFER_AUTO) {
+            const teamtype_t team = preference == bot_preferences::PREFER_ALLIES ? TEAM_ALLIES : TEAM_AXIS;
+            DM_Team *targetTeam = dmManager.GetTeam(team);
+            if (targetTeam->m_players.NumObjects() < targetTeam->m_maxplayers
+                && controlledEnt->CheckCanSwitchTeam(team)) {
+                Event *join = new Event(EV_Player_JoinDMTeam);
+                join->AddString(team == TEAM_ALLIES ? "allies" : "axis");
+                controlledEnt->PostEvent(join, time);
+                return;
+            }
+        }
+
         controlledEnt->PostEvent(EV_Player_AutoJoinDMTeam, time);
         return;
     }
 
     if (controlledEnt->IsDead() || controlledEnt->IsSpectator()) {
+        ResetObjectiveGoal();
         // The bot should respawn
         m_botCmd.buttons ^= BUTTON_ATTACKLEFT;
         return;
@@ -171,11 +178,14 @@ void BotController::UpdateBotStates(void)
     m_botEyes.angles[0] = 0;
     m_botEyes.angles[1] = 0;
 
+    const bool wasHoldingObjectiveUse = objective.holdingUse;
     CheckStates();
 
     movement.MoveThink(m_botCmd);
     rotation.TurnThink(m_botCmd, m_botEyes);
-    CheckUse();
+    if (!ApplyObjectiveUse(wasHoldingObjectiveUse)) {
+        CheckUse();
+    }
 
     CheckValidWeapon();
 }
@@ -581,6 +591,10 @@ void BotController::InitState_Idle(botfunc_t *func)
 
 bool BotController::CheckCondition_Idle(void)
 {
+    if (objective.bomb) {
+        return false;
+    }
+
     if (m_iCuriousTime) {
         return false;
     }
@@ -640,6 +654,10 @@ bool BotController::CheckCondition_Curious(void)
 {
     if (m_iAttackTime) {
         m_iCuriousTime = 0;
+        return false;
+    }
+
+    if (objective.bomb) {
         return false;
     }
 
@@ -821,6 +839,8 @@ void BotController::State_EndAttack(void)
 
 void BotController::State_Attack(void)
 {
+    const bot_preferences::SkillSettings skill =
+        bot_preferences::GetSkillSettings(G_GetBotSkillValue(controlledEnt->edict));
     bool    bMelee              = false;
     bool    bCanSee             = false;
     bool    bCanAttack          = false;
@@ -850,9 +870,9 @@ void BotController::State_Attack(void)
 
         bCanAttack = true;
         if (m_iLastUnseenTime) {
-            const float reactionTime = Q_min(1000 * Q_min(1, fDistanceSquared / Square(2048)), 1000);
-            const unsigned int minDelay = g_bot_attack_react_min_delay->value * 1000;
-            const unsigned int randomDelay = g_bot_attack_react_random_delay->value * 1000;
+            const unsigned int minDelay = Q_max(0.0f, g_bot_attack_react_min_delay->value) * 1000 * skill.reaction;
+            const unsigned int randomDelay =
+                Q_max(0.0f, g_bot_attack_react_random_delay->value) * 1000 * skill.reaction;
             if (level.inttime <= m_iLastUnseenTime + minDelay + G_Random(randomDelay)) {
                 bCanAttack = false;
             } else {
@@ -1025,7 +1045,7 @@ void BotController::State_Attack(void)
             m_iLastAimTime = level.inttime;
         }
 
-        rotation.AimAt(vTarget + m_vAimOffset * g_bot_attack_spreadmult->value);
+        rotation.AimAt(vTarget + m_vAimOffset * (g_bot_attack_spreadmult->value * skill.spread));
     } else {
         AimAtAimNode();
     }
@@ -1215,9 +1235,19 @@ void BotController::UseWeaponWithAmmo()
     controlledEnt->useWeapon(bestWeapon, WEAPON_MAIN);
 }
 
+void BotController::ChoosePrimaryWeapon(void)
+{
+    Event event(EV_Player_PrimaryDMWeapon);
+    event.AddString(G_GetBotPrimaryPreference(controlledEnt->edict));
+    controlledEnt->ProcessEvent(event);
+    gi.DPrintf("Bot %s selected primary weapon %s\n", controlledEnt->client->pers.netname,
+               controlledEnt->client->pers.dm_primary);
+}
+
 void BotController::Spawned(void)
 {
     ClearEnemy();
+    ResetObjectiveGoal();
     m_iCuriousTime   = 0;
     m_botCmd.buttons = 0;
 }
@@ -1237,6 +1267,8 @@ void BotController::Think()
 void BotController::Killed(const Event& ev)
 {
     Entity *attacker;
+
+    ResetObjectiveGoal();
 
     // send the respawn buttons
     if (!(m_botCmd.buttons & BUTTON_ATTACKLEFT)) {
@@ -1260,11 +1292,8 @@ void BotController::Killed(const Event& ev)
         m_vLastDeathPos = vec_zero;
     }
 
-    // Choose a new random primary weapon
-    Event event(EV_Player_PrimaryDMWeapon);
-    event.AddString("auto");
-
-    controlledEnt->ProcessEvent(event);
+    // Apply the bot's preference to its next spawn.
+    ChoosePrimaryWeapon();
 
     //
     // This is useful to change nationality in Spearhead and Breakthrough

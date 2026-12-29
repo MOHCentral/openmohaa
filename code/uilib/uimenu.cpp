@@ -263,6 +263,16 @@ void Menu::RealignWidgets(void)
     }
 }
 
+void Menu::SetHudScale(float scale)
+{
+    // Health and ammo use small, edge-aligned containers. Their dimensions
+    // must follow the children so their local offsets stay inside the frame.
+    for (int i = 1; i <= m_itemlist.NumObjects(); ++i) {
+        m_itemlist.ObjectAt(i)->SetHudScale(scale);
+    }
+    RealignWidgets();
+}
+
 float Menu::GetMaxMotionTime(void)
 {
     int   i;

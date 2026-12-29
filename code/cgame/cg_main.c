@@ -79,10 +79,13 @@ cvar_t *cg_animationviewmodel;
 cvar_t *cg_hitmessages;
 cvar_t *cg_acidtrip;
 cvar_t *cg_hud;
+cvar_t *ui_hud_scale;
 cvar_t *cg_huddraw_force;
 cvar_t *cg_drawsvlag;
 cvar_t *cg_crosshair;
 cvar_t *cg_crosshair_friend;
+cvar_t *cg_crosshair_size;
+cvar_t *cg_crosshair_friend_size;
 cvar_t *ui_crosshair;
 cvar_t *vm_offset_max;
 cvar_t *vm_offset_speed;
@@ -169,6 +172,7 @@ void CG_RegisterCvars(void)
     cg_hitmessages                = cgi.Cvar_Get("cg_hitmessages", "1", CVAR_ARCHIVE);
     cg_acidtrip                   = cgi.Cvar_Get("cg_acidtrip", "0", CVAR_CHEAT);
     cg_hud                        = cgi.Cvar_Get("cg_hud", "0", 0);
+    ui_hud_scale                  = cgi.Cvar_Get("ui_hud_scale", "1", CVAR_ARCHIVE);
     cg_huddraw_force              = cgi.Cvar_Get("cg_huddraw_force", "0", CVAR_SAVEGAME);
     cg_drawsvlag                  = cgi.Cvar_Get("cg_drawsvlag", "1", CVAR_ARCHIVE);
     cg_crosshair                  = cgi.Cvar_Get("cg_crosshair", "textures/hud/crosshair", CVAR_ARCHIVE);
@@ -176,6 +180,8 @@ void CG_RegisterCvars(void)
     // 1.11 and below will fallback to cg_crosshair if the texture doesn't exist
     // as it doesn't have crosshair_friend texture
     cg_crosshair_friend = cgi.Cvar_Get("cg_crosshair_friend", "textures/hud/crosshair_friend", CVAR_ARCHIVE);
+    cg_crosshair_size             = cgi.Cvar_Get("cg_crosshair_size", "0", CVAR_ARCHIVE);
+    cg_crosshair_friend_size      = cgi.Cvar_Get("cg_crosshair_friend_size", "-1", CVAR_ARCHIVE);
     ui_crosshair                  = cgi.Cvar_Get("ui_crosshair", "1", CVAR_ARCHIVE);
     vm_offset_max                 = cgi.Cvar_Get("vm_offset_max", "8.0", 0);
     vm_offset_speed               = cgi.Cvar_Get("vm_offset_speed", "8.0", 0);

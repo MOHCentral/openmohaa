@@ -20,9 +20,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 
+#include "../qcommon/hud_layout.h"
+
 // DESCRIPTION:
 // Some tools used to drawing 2d stuff
 
+#include "cg_crosshair_layout.h"
 #include "cg_local.h"
 
 /*
@@ -589,6 +592,9 @@ void CG_HudDrawElements()
     float  fX, fY;
     float  fWidth, fHeight;
     vec2_t virtualScale;
+    vec2_t scaledVirtualScale;
+    vec2_t scaledHiResScale;
+    const float hudScale = hud_layout::BoundedScale(ui_hud_scale->value);
 
     if (!cg_huddraw_force->integer && !cg_hud->integer) {
         return;
@@ -596,6 +602,10 @@ void CG_HudDrawElements()
 
     virtualScale[0] = cgs.glconfig.vidWidth / 640.0;
     virtualScale[1] = cgs.glconfig.vidHeight / 480.0;
+    scaledVirtualScale[0] = virtualScale[0] * hudScale;
+    scaledVirtualScale[1] = virtualScale[1] * hudScale;
+    scaledHiResScale[0] = cgs.uiHiResScale[0] * hudScale;
+    scaledHiResScale[1] = cgs.uiHiResScale[1] * hudScale;
 
     for (i = 0; i < MAX_HUDDRAW_ELEMENTS; i++) {
         if ((!cgi.HudDrawElements[i].hShader && !cgi.HudDrawElements[i].string[0])
@@ -644,6 +654,20 @@ void CG_HudDrawElements()
             }
         }
 
+        float anchorX = 0.0f;
+        float anchorY = 0.0f;
+        if (cgi.HudDrawElements[i].iHorizontalAlign == HUD_ALIGN_X_CENTER) {
+            anchorX = cgi.HudDrawElements[i].bVirtualScreen ? 320.0f : cgs.glconfig.vidWidth * 0.5f;
+        } else if (cgi.HudDrawElements[i].iHorizontalAlign == HUD_ALIGN_X_RIGHT) {
+            anchorX = cgi.HudDrawElements[i].bVirtualScreen ? 640.0f : cgs.glconfig.vidWidth;
+        }
+        if (cgi.HudDrawElements[i].iVerticalAlign == HUD_ALIGN_Y_CENTER) {
+            anchorY = cgi.HudDrawElements[i].bVirtualScreen ? 240.0f : cgs.glconfig.vidHeight * 0.5f;
+        } else if (cgi.HudDrawElements[i].iVerticalAlign == HUD_ALIGN_Y_BOTTOM) {
+            anchorY = cgi.HudDrawElements[i].bVirtualScreen ? 480.0f : cgs.glconfig.vidHeight;
+        }
+        hud_layout::ScaleRect(fX, fY, fWidth, fHeight, anchorX, anchorY, hudScale);
+
         cgi.R_SetColor(cgi.HudDrawElements[i].vColor);
         if (cgi.HudDrawElements[i].string[0]) {
             fontheader_t *pFont = cgi.HudDrawElements[i].pFont;
@@ -652,15 +676,15 @@ void CG_HudDrawElements()
             }
 
             if (cgi.HudDrawElements[i].bVirtualScreen) {
-                cgi.R_DrawString(pFont, cgi.LV_ConvertString(cgi.HudDrawElements[i].string), fX, fY, -1, virtualScale);
+                cgi.R_DrawString(pFont, cgi.LV_ConvertString(cgi.HudDrawElements[i].string), fX / hudScale, fY / hudScale, -1, scaledVirtualScale);
             } else {
                 cgi.R_DrawString(
                     pFont,
                     cgi.LV_ConvertString(cgi.HudDrawElements[i].string),
-                    fX / cgs.uiHiResScale[0],
-                    fY / cgs.uiHiResScale[1],
+                    fX / scaledHiResScale[0],
+                    fY / scaledHiResScale[1],
                     -1,
-                    cgs.uiHiResScale
+                    scaledHiResScale
                 );
             }
         } else {
@@ -877,12 +901,13 @@ void CG_DrawPlayerTeam()
     }
 
     if (handle) {
+        const float scale = hud_layout::BoundedScale(ui_hud_scale->value);
         cgi.R_SetColor(NULL);
         cgi.R_DrawStretchPic(
-            96.0 * cgs.uiHiResScale[0],
-            cgs.glconfig.vidHeight - 46 * cgs.uiHiResScale[1],
-            24.0 * cgs.uiHiResScale[0],
-            24.0 * cgs.uiHiResScale[1],
+            96.0 * scale * cgs.uiHiResScale[0],
+            cgs.glconfig.vidHeight - 46 * scale * cgs.uiHiResScale[1],
+            24.0 * scale * cgs.uiHiResScale[0],
+            24.0 * scale * cgs.uiHiResScale[1],
             0.0,
             0.0,
             1.0,
@@ -1355,6 +1380,7 @@ void CG_DrawCrosshair()
 {
     centity_t *friendEnt;
     qhandle_t  shader;
+    bool       friendly = false;
     vec3_t     forward;
     vec3_t     end;
     vec3_t     mins, maxs;
@@ -1411,6 +1437,7 @@ void CG_DrawCrosshair()
                 || ((myFlags & EF_AXIS) && (friendEnt->currentState.eFlags & EF_AXIS))) {
                 // friend
                 if (cg.snap->ps.stats[STAT_CROSSHAIR]) {
+                    friendly = true;
                     shader = cgi.R_RegisterShaderNoMip(cg_crosshair_friend->string);
                     if (!shader) {
                         // Fixed in OPM
@@ -1437,13 +1464,26 @@ void CG_DrawCrosshair()
     }
 
     if (shader) {
-        width  = cgi.R_GetShaderWidth(shader) * cgs.uiHiResScale[0];
-        height = cgi.R_GetShaderHeight(shader) * cgs.uiHiResScale[1];
-        x      = (cgs.glconfig.vidWidth - width) * 0.5f;
-        y      = (cgs.glconfig.vidHeight - height) * 0.5f;
+        const crosshair_layout::Rect rect = crosshair_layout::Calculate(
+            cgs.glconfig.vidWidth,
+            cgs.glconfig.vidHeight,
+            cgi.R_GetShaderWidth(shader),
+            cgi.R_GetShaderHeight(shader),
+            cgs.uiHiResScale[0],
+            cgs.uiHiResScale[1],
+            cg_crosshair_size->value,
+            cg_crosshair_friend_size->value,
+            friendly
+        );
+        x = rect.x;
+        y = rect.y;
+        width = rect.width;
+        height = rect.height;
 
-        cgi.R_SetColor(NULL);
-        cgi.R_DrawStretchPic(x, y, width, height, 0, 0, 1, 1, shader);
+        if (width > 0 && height > 0) {
+            cgi.R_SetColor(NULL);
+            cgi.R_DrawStretchPic(x, y, width, height, 0, 0, 1, 1, shader);
+        }
     }
 }
 

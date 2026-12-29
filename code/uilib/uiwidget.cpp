@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "ui_local.h"
+#include "../qcommon/hud_layout.h"
 #include "../qcommon/localization.h"
 
 Event W_Destroyed
@@ -694,6 +695,7 @@ UIWidget::UIWidget()
     m_iFontAlignmentVertical   = FONT_JUSTVERT_CENTER;
     m_bVirtual                 = false;
     m_scaleCvar                = NULL;
+    m_hudScale                 = 1.0f;
     m_enabledCvar              = "";
 
     m_fadeSequenceDelay    = 0;
@@ -1061,11 +1063,18 @@ void UIWidget::AlignPosition(void)
 
         SetVirtualScale(vNewVirtualScale);
 
+        vNewVirtualScale[0] = hud_layout::Scaled(vNewVirtualScale[0], m_hudScale);
+        vNewVirtualScale[1] = hud_layout::Scaled(vNewVirtualScale[1], m_hudScale);
+
         scaleFrameVirtualRes(m_frame, m_vVirtualScale, vNewVirtualScale);
     } else if (uid.bHighResScaling) {
-        scaleFrameVirtualRes(m_frame, m_vVirtualScale, uid.scaleRes);
+        vec2_t scaled = {
+            hud_layout::Scaled(uid.scaleRes[0], m_hudScale),
+            hud_layout::Scaled(uid.scaleRes[1], m_hudScale)
+        };
+        scaleFrameVirtualRes(m_frame, m_vVirtualScale, scaled);
     } else {
-        vec2_t vNewVirtualScale = {1.0, 1.0};
+        vec2_t vNewVirtualScale = {m_hudScale, m_hudScale};
         scaleFrameVirtualRes(m_frame, m_vVirtualScale, vNewVirtualScale);
     }
 
@@ -2149,13 +2158,20 @@ void UIWidget::Realign(void)
 
         SetVirtualScale(vNewVirtualScale);
 
+        vNewVirtualScale[0] = hud_layout::Scaled(vNewVirtualScale[0], m_hudScale);
+        vNewVirtualScale[1] = hud_layout::Scaled(vNewVirtualScale[1], m_hudScale);
+
         scaleFrameVirtualRes(m_frame, m_vVirtualScale, vNewVirtualScale);
         bScaled = true;
     } else if (uid.bHighResScaling) {
-        scaleFrameVirtualRes(m_frame, m_vVirtualScale, uid.scaleRes);
+        vec2_t scaled = {
+            hud_layout::Scaled(uid.scaleRes[0], m_hudScale),
+            hud_layout::Scaled(uid.scaleRes[1], m_hudScale)
+        };
+        scaleFrameVirtualRes(m_frame, m_vVirtualScale, scaled);
         bScaled = true;
     } else {
-        vec2_t vNewVirtualScale = {1.0, 1.0};
+        vec2_t vNewVirtualScale = {m_hudScale, m_hudScale};
         bScaled                 = scaleFrameVirtualRes(m_frame, m_vVirtualScale, vNewVirtualScale);
     }
 
@@ -2409,6 +2425,8 @@ const vec2_t& UIWidget::getVirtualScale() const
 {
     if (m_bVirtual) {
         return m_vVirtualScale;
+    } else if (m_hudScale != 1.0f) {
+        return m_vVirtualScale;
     } else {
         return uid.scaleRes;
     }
@@ -2416,7 +2434,15 @@ const vec2_t& UIWidget::getVirtualScale() const
 
 const vec2_t& UIWidget::getHighResScale() const
 {
-    return uid.scaleRes;
+    return m_hudScale != 1.0f ? m_vVirtualScale : uid.scaleRes;
+}
+
+void UIWidget::SetHudScale(float scale)
+{
+    m_hudScale = hud_layout::BoundedScale(scale);
+    for (int i = 1; i <= m_children.NumObjects(); ++i) {
+        m_children.ObjectAt(i)->SetHudScale(m_hudScale);
+    }
 }
 
 void UIWidget::SetEnabledCvar(Event *ev)
@@ -2489,11 +2515,18 @@ void UIWidgetContainer::AlignPosition(void)
 
         SetVirtualScale(vNewVirtualScale);
 
+        vNewVirtualScale[0] = hud_layout::Scaled(vNewVirtualScale[0], m_hudScale);
+        vNewVirtualScale[1] = hud_layout::Scaled(vNewVirtualScale[1], m_hudScale);
+
         scaleFrameVirtualRes(m_frame, m_vVirtualScale, vNewVirtualScale);
     } else if (uid.bHighResScaling) {
-        scaleFrameVirtualRes(m_frame, m_vVirtualScale, uid.scaleRes);
+        vec2_t scaled = {
+            hud_layout::Scaled(uid.scaleRes[0], m_hudScale),
+            hud_layout::Scaled(uid.scaleRes[1], m_hudScale)
+        };
+        scaleFrameVirtualRes(m_frame, m_vVirtualScale, scaled);
     } else {
-        vec2_t vNewVirtualScale = {1.0, 1.0};
+        vec2_t vNewVirtualScale = {m_hudScale, m_hudScale};
         scaleFrameVirtualRes(m_frame, m_vVirtualScale, vNewVirtualScale);
     }
 
