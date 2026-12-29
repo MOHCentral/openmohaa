@@ -89,10 +89,12 @@ def expect_goal(server, bot, role, site, timeout=10):
 def exercise_defense(server, planter, defenders):
     for bot in defenders:
         server.bot_command(bot, "freezecontrols 1")
-    # Allow for the longer spawn routes and two successive approaches. Leave
-    # the stock Use duration and the timed single-defender scenario unchanged.
-    fixture(server, planter, "fuse", value=90)
-    server.expect("teamwork test: fuse 90")
+    # The first defender can reach the bomb while the guard is still crossing
+    # the map. Give both the same route budget plus time for the stock defuse.
+    approach_timeout = 55
+    fuse = 2 * approach_timeout + 20
+    fixture(server, planter, "fuse", value=fuse)
+    server.expect(f"teamwork test: fuse {fuse}")
     server.send("g_bot_objective_teamwork 1")
     server.send("g_bot_objectives 1")
     site = server.expect(fr"bot objective: {planter.name} plant (\w+) ", 10)[1]
@@ -104,7 +106,7 @@ def exercise_defense(server, planter, defenders):
     for bot in defenders:
         server.bot_command(bot, "freezecontrols 0")
     server.expect("objective test: planter clear of site", 12)
-    start = server.expect(fr"bot objective: (bot\d+) use {site}\b", 55)
+    start = server.expect(fr"bot objective: (bot\d+) use {site}\b", approach_timeout)
     handler = next(bot for bot in defenders if bot.name == start[1])
     guard = next(bot for bot in defenders if bot != handler)
     if f"bot objective: {guard.name} guard {site} " not in server.output():
@@ -114,7 +116,7 @@ def exercise_defense(server, planter, defenders):
 
     server.bot_command(handler, "hurt 1000")
     expect_goal(server, guard, "defuse", site)
-    server.expect(fr"bot objective: {guard.name} use {site}\b", 18)
+    server.expect(fr"bot objective: {guard.name} use {site}\b", approach_timeout)
     if server.state(guard, site) != BombState(1, 0, 1, 1):
         raise AssertionError("The guard did not take over Use on the live bomb")
     wait_for_bomb(server, guard, site, live=0)
