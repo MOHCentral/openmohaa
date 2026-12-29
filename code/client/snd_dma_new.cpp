@@ -351,7 +351,6 @@ sfxHandle_t S_RegisterSound(const char *name, int streamed, qboolean force_load)
     int    i;
 
     if (!s_bSoundStarted) {
-        Com_Printf("ERROR:  Trying to register sound %s when soundsystem hasn't started.\n", name);
         return 0;
     }
 
@@ -484,15 +483,13 @@ void S_StartSound(
     int          streamed
 )
 {
-    if (s_show_sounds->integer > 0 && sfxHandle > 0 && sfxHandle < s_numSfx) {
-        Com_DPrintf("S_StartSound: %s\n", s_knownSfx[sfxHandle].name);
+    // With s_initsound 0 the driver never registers s_show_sounds.
+    if (!s_bSoundStarted) {
+        return;
     }
 
-    if (!s_bSoundStarted) {
-        if (s_show_sounds->integer > 0) {
-            Com_DPrintf("^~^~^ sound system not yet started\n");
-        }
-        return;
+    if (s_show_sounds->integer > 0 && sfxHandle > 0 && sfxHandle < s_numSfx) {
+        Com_DPrintf("S_StartSound: %s\n", s_knownSfx[sfxHandle].name);
     }
 
     if (server_loading) {
