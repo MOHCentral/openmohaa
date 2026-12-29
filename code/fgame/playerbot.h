@@ -71,6 +71,15 @@ public:
     Vector GetCurrentPathDirection() const;
 
 private:
+    enum class RecoveryMove {
+        FollowPath,
+        Step,
+        Wait
+    };
+
+    RecoveryMove UpdateStallRecovery(Vector& delta);
+    bool         CanTakeRecoveryStep(const Vector& target) const;
+
     void   MoveOnLadder(FuncLadder *ladder, usercmd_t& botcmd, BotRotation& rotation);
     Vector CalculateDir(const Vector& delta) const;
     Vector CalculateRelativeWishDirection(const Vector& dir) const;
@@ -108,6 +117,20 @@ private:
     int    m_iLastBlockTime;
     int    m_iTempAwayState;
     bool   m_bPathing;
+
+    struct {
+        Vector destination;
+        Vector previousOrigin;
+        Vector lastOrigin;
+        Vector firstAttemptOrigin;
+        Vector stepTarget;
+        int    lastThink      = -1;
+        int    nextSample     = 0;
+        int    stalledSamples = 0;
+        int    attempts       = 0;
+        int    stepUntil      = 0;
+        int    retryAt        = 0;
+    } m_recovery;
 
     enum class LadderMove {
         Climbing,

@@ -31,6 +31,12 @@ static constexpr int   LADDER_STALL_TIME        = 2000;
 static constexpr int   LADDER_RETRY_DELAY       = 3000;
 static constexpr float LADDER_PROGRESS_DISTANCE = 8.0f;
 
+static constexpr int   RECOVERY_SAMPLE_INTERVAL = 1000;
+static constexpr int   RECOVERY_STEP_TIME       = 750;
+static constexpr int   RECOVERY_RETRY_DELAY     = 3000;
+static constexpr int   RECOVERY_MAX_ATTEMPTS    = 3;
+static constexpr float RECOVERY_STEP_DISTANCE   = 48.0f;
+
 BotMovement::BotMovement()
 {
     controlledEntity = NULL;
@@ -60,6 +66,7 @@ void BotMovement::SetControlledEntity(Player *newEntity)
     controlledEntity = newEntity;
     m_pLadder        = nullptr;
     m_pFailedLadder  = nullptr;
+    m_recovery       = {};
 }
 
 void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
@@ -128,6 +135,15 @@ void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
         m_iCheckPathTime = level.inttime;
     }
 
+    static const cvar_t *botRecovery = gi.Cvar_Get("g_bot_recovery", "0", 0);
+    const bool recoverStalls =
+        botRecovery->integer && m_iTempAwayState != 2 && m_pPath->GetNodeCount() && !m_pPath->IsQuerying();
+    if (recoverStalls) {
+        m_iTempAwayState = 0;
+    } else if (!botRecovery->integer && (m_recovery.lastThink >= 0 || m_recovery.attempts)) {
+        m_recovery = {};
+    }
+
     vDelta = m_pPath->GetCurrentDelta();
     vDelta = FixDeltaFromCollision(vDelta);
 
@@ -148,7 +164,20 @@ void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
     }
 
     // Check if we're blocked
-    if (level.inttime >= m_iCheckPathTime + 1000 && m_iTempAwayState != 2) {
+    RecoveryMove recoveryMove = RecoveryMove::FollowPath;
+    if (recoverStalls) {
+        if (!m_pPath->GetNodeCount()) {
+            ClearMove();
+            botcmd.upmove = 0;
+            return;
+        }
+
+        recoveryMove = UpdateStallRecovery(vDelta);
+        if (recoveryMove == RecoveryMove::Wait) {
+            botcmd.upmove = 0;
+            return;
+        }
+    } else if (level.inttime >= m_iCheckPathTime + 1000 && m_iTempAwayState != 2) {
         bool blocked = false;
 
         m_iCheckPathTime = level.inttime;
@@ -258,18 +287,170 @@ void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
     vWishDir = CalculateRelativeWishDirection(m_vCurrentDir);
 
     // Forward to the specified direction
-    float x = vWishDir.x * 127;
-    float y = -vWishDir.y * 127;
+    const int moveScale = recoveryMove == RecoveryMove::Step ? 64 : 127;
+    float     x         = vWishDir.x * moveScale;
+    float     y         = -vWishDir.y * moveScale;
 
     botcmd.forwardmove = (signed char)Q_clamp(x, -127, 127);
     botcmd.rightmove   = (signed char)Q_clamp(y, -127, 127);
     botcmd.upmove      = 0;
+
+    if (recoveryMove == RecoveryMove::Step) {
+        return;
+    }
 
     CheckJump(botcmd);
 
     if (!m_bJump) {
         CheckJumpOverEdge(botcmd);
     }
+}
+
+BotMovement::RecoveryMove BotMovement::UpdateStallRecovery(Vector& delta)
+{
+    const int     now    = level.inttime;
+    const Vector& origin = controlledEntity->origin;
+    const auto&   ps     = controlledEntity->client->ps;
+
+    if (Vector::DistanceSquared(m_recovery.destination, m_vTargetPos) > Square(32)) {
+        m_recovery             = {};
+        m_recovery.destination = m_vTargetPos;
+    }
+
+    if (level.playerfrozen || ps.pm_type != PM_NORMAL || (ps.pm_flags & (PMF_FROZEN | PMF_NO_MOVE | PMF_TURRET))) {
+        m_recovery.lastThink = -1;
+        m_recovery.stepUntil = 0;
+        return RecoveryMove::FollowPath;
+    }
+
+    if (now < m_recovery.retryAt) {
+        ClearMove();
+        return RecoveryMove::Wait;
+    }
+
+    // Restart progress sampling after pauses or ladder traversal.
+    if (m_recovery.lastThink < 0 || now - m_recovery.lastThink > 250) {
+        m_recovery.lastOrigin     = origin;
+        m_recovery.previousOrigin = origin;
+        m_recovery.nextSample     = now + RECOVERY_SAMPLE_INTERVAL;
+        m_recovery.stalledSamples = 0;
+        m_recovery.stepUntil      = 0;
+    }
+    m_recovery.lastThink = now;
+
+    if (!controlledEntity->groundentity && !ps.walking) {
+        return RecoveryMove::FollowPath;
+    }
+
+    if (!m_recovery.stepUntil) {
+        if (now < m_recovery.nextSample) {
+            return RecoveryMove::FollowPath;
+        }
+
+        const Vector travel  = origin - m_recovery.lastOrigin;
+        const Vector earlier = m_recovery.lastOrigin - m_recovery.previousOrigin;
+        const bool blocked = controlledEntity->GetMoveResult() >= MOVERESULT_BLOCKED
+                          || controlledEntity->velocity.lengthXYSquared() <= Square(8);
+        const bool backtracking =
+            DotProduct(travel, earlier) < 0 && Vector::DistanceSquared(origin, m_recovery.previousOrigin) <= Square(32);
+        const bool stalled = backtracking || travel.lengthSquared() <= Square(blocked ? 32 : 16);
+
+        // Restore the attempt budget after sustained travel beyond the blocked area.
+        if (!stalled && m_recovery.attempts
+            && Vector::DistanceSquared(origin, m_recovery.firstAttemptOrigin) > Square(96)
+            && Vector::DistanceSquared(m_recovery.lastOrigin, m_recovery.firstAttemptOrigin) > Square(96)) {
+            m_recovery.attempts = 0;
+        }
+
+        m_recovery.previousOrigin = m_recovery.lastOrigin;
+        m_recovery.lastOrigin     = origin;
+        m_recovery.nextSample     = now + RECOVERY_SAMPLE_INTERVAL;
+        m_recovery.stalledSamples = stalled ? m_recovery.stalledSamples + 1 : 0;
+        if (m_recovery.stalledSamples < 2) {
+            return RecoveryMove::FollowPath;
+        }
+
+        if (m_recovery.attempts >= RECOVERY_MAX_ATTEMPTS) {
+            m_recovery.retryAt = now + RECOVERY_RETRY_DELAY;
+            ClearMove();
+            return RecoveryMove::Wait;
+        }
+
+        if (!m_recovery.attempts) {
+            m_recovery.firstAttemptOrigin = origin;
+        }
+
+        Vector forward = CalculateDir(m_pPath->GetCurrentDelta());
+        if (forward == vec_zero) {
+            forward = CalculateDir(m_vTargetPos - origin);
+        }
+        const Vector left(-forward.y, forward.x, 0);
+        const Vector directions[] = {left, -left, -forward};
+
+        m_recovery.stepTarget = origin;
+        for (size_t i = 0; i < ARRAY_LEN(directions); ++i) {
+            const Vector& direction = directions[(i + m_recovery.attempts) % ARRAY_LEN(directions)];
+            const Vector  target    = origin + direction * RECOVERY_STEP_DISTANCE;
+            if (direction != vec_zero && CanTakeRecoveryStep(target)) {
+                m_recovery.stepTarget = target;
+                break;
+            }
+        }
+        ++m_recovery.attempts;
+        m_recovery.stepUntil = now + RECOVERY_STEP_TIME;
+    }
+
+    const Vector stepDelta     = m_recovery.stepTarget - origin;
+    const Vector stepDirection = m_recovery.stepTarget - m_recovery.lastOrigin;
+    if (now < m_recovery.stepUntil && stepDelta.lengthXYSquared() > Square(12)
+        && DotProduct(stepDelta, stepDirection) > 0 && CanTakeRecoveryStep(m_recovery.stepTarget)) {
+        delta = stepDelta;
+        return RecoveryMove::Step;
+    }
+
+    // Replan once from the actual position, even when all candidate steps were blocked.
+    m_recovery.stepUntil       = 0;
+    m_recovery.lastOrigin      = origin;
+    m_recovery.previousOrigin = origin;
+    m_recovery.nextSample      = now + RECOVERY_SAMPLE_INTERVAL;
+    m_recovery.stalledSamples  = 0;
+    m_bAvoidCollision          = false;
+    m_iLastMoveTime            = now;
+
+    PathSearchParameter parameters{};
+    parameters.entity     = controlledEntity;
+    parameters.fallHeight = maxFallHeight;
+    m_pPath->FindPath(origin, m_vTargetPos, parameters);
+    if (!m_pPath->GetNodeCount() && !m_pPath->IsQuerying()) {
+        m_recovery.retryAt = now + RECOVERY_RETRY_DELAY;
+        ClearMove();
+    }
+    return RecoveryMove::Wait;
+}
+
+bool BotMovement::CanTakeRecoveryStep(const Vector& target) const
+{
+    const Vector& mins  = controlledEntity->mins;
+    const Vector& maxs  = controlledEntity->maxs;
+    const Vector  start = controlledEntity->origin + Vector(0, 0, 1);
+    const Vector  end(target.x, target.y, start.z);
+    const auto    trace = G_Trace(start, mins, maxs, end, controlledEntity, MASK_PLAYERSOLID, true, "Bot recovery");
+    if (trace.startsolid || trace.fraction < 1) {
+        return false;
+    }
+
+    // Check for walkable ground along the short sweep as well as at its end.
+    const Vector feet[] = {(start + end) * 0.5f, end};
+    for (const Vector& point : feet) {
+        const auto ground = G_Trace(
+            point, mins, maxs, point - Vector(0, 0, STEPSIZE + 1),
+            controlledEntity, MASK_PLAYERSOLID, true, "Bot recovery"
+        );
+        if (ground.startsolid || ground.fraction == 1 || ground.plane.normal[2] < MIN_WALK_NORMAL) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void BotMovement::MoveOnLadder(FuncLadder *ladder, usercmd_t& botcmd, BotRotation& rotation)
@@ -1111,6 +1292,8 @@ void BotMovement::ClearMove(void)
 {
     m_bPathing   = false;
     m_iNumBlocks = 0;
+    m_recovery.lastThink = -1;
+    m_recovery.stepUntil = 0;
 
     if (m_pPath) {
         m_pPath->Clear();
