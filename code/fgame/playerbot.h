@@ -205,6 +205,16 @@ private:
     SafePtr<Sentient> m_pEnemy;
     int               m_iEnemyEyesTag;
 
+    struct CombatCover {
+        SafePtr<Sentient> threat;
+        Vector            threatEye{0, 0, 0};
+        Vector            destination{0, 0, 0};
+        int               pressureUntil = 0;
+        int               nextSearch    = 0;
+        int               moveUntil     = 0;
+        int               holdUntil     = 0;
+    } cover;
+
     struct ObjectiveGoal {
         struct Retry {
             SafePtr<Entity> bomb;
@@ -244,6 +254,7 @@ private:
     DelegateHandle delegateHandle_killed;
     DelegateHandle delegateHandle_stufftext;
     DelegateHandle delegateHandle_spawned;
+    DelegateHandle delegateHandle_coverDamage;
 
 private:
     Weapon *FindWeaponWithAmmo(void);
@@ -278,6 +289,10 @@ private:
     void        State_Attack(void);
     void        State_AttackGrenade(Weapon& weapon);
     bool        IsValidEnemy(Sentient *sent) const;
+
+    void RecordCoverDamage(const Event& ev);
+    bool UpdateCombatCover(Weapon *weapon, bool canReact);
+    void StopCombatCover();
 
     static void InitState_Grenade(botfunc_t *func);
     bool        CheckCondition_Grenade(void);
