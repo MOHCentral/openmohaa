@@ -431,6 +431,62 @@ unsigned int G_GetBotId(gentity_t *e) {
     return sv_sharedbots->integer ? clientNum : clientNum - maxclients->integer;
 }
 
+static cvar_t *G_FindBotPreference(gentity_t *ent, const char *name)
+{
+    return gi.Cvar_Find(va("g_bot%u_%s", G_GetBotId(ent), name));
+}
+
+int G_GetBotSkillValue(gentity_t *ent)
+{
+    const int globalSkill = bot_preferences::ParseSkill(g_bot_skill->string);
+    cvar_t   *perBot      = ent ? G_FindBotPreference(ent, "skill") : NULL;
+    const int perBotSkill = perBot ? bot_preferences::ParseSkill(perBot->string) : 0;
+
+    return perBotSkill ? perBotSkill : (globalSkill ? globalSkill : 3);
+}
+
+const char *G_GetBotPrimaryPreference(gentity_t *ent)
+{
+    unsigned int allowed = 0;
+    const int    bans[]  = {
+        DF_WEAPON_NO_RIFLE,
+        DF_WEAPON_NO_SNIPER,
+        DF_WEAPON_NO_SMG,
+        DF_WEAPON_NO_MG,
+        DF_WEAPON_NO_ROCKET,
+        DF_WEAPON_NO_SHOTGUN,
+    };
+
+    for (unsigned int i = 0; i < 6; ++i) {
+        if (!(dmflags->integer & bans[i])) {
+            allowed |= 1u << i;
+        }
+    }
+
+    cvar_t *perBot = G_FindBotPreference(ent, "weapon");
+    if (perBot && perBot->string[0]) {
+        const char *choice = bot_preferences::SelectPrimary(perBot->string, allowed, rand());
+        if (choice) {
+            return choice;
+        }
+    }
+
+    if (g_bot_weapons->string[0]) {
+        const char *choice = bot_preferences::SelectPrimary(g_bot_weapons->string, allowed, rand());
+        if (choice) {
+            return choice;
+        }
+    }
+
+    return "auto";
+}
+
+bot_preferences::TeamPreference G_GetBotTeamPreference(gentity_t *ent)
+{
+    cvar_t *perBot = G_FindBotPreference(ent, "team");
+    return bot_preferences::ParseTeam(perBot ? perBot->string : NULL);
+}
+
 /*
 ===========
 G_AddBot
@@ -622,7 +678,7 @@ G_GetBotSkill
 */
 const char *G_GetBotSkill()
 {
-    return "Average";
+    return bot_preferences::GetSkillSettings(G_GetBotSkillValue(NULL)).name;
 }
 
 /*
