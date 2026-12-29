@@ -14,6 +14,7 @@ main:
     local.target takeall
     local.target hide
 
+    // The expansions grant no starting grenades in multiplayer. Supply ammo before selection.
     // Keep the bots in a clear lane while changing their inventories.
     local.thrower.origin = (0 1755.253 128.125) - (940.917 0 0)
     local.target.origin = local.thrower.origin + (400 0 0)
@@ -24,6 +25,7 @@ main:
     local.thrower takeall
     local.thrower weapon "weapons/colt45.tik"
     local.thrower weapon "weapons/m1_garand.tik"
+    local.thrower ammo "grenade" 2
     local.thrower weapon "weapons/m2frag_grenade.tik"
     // Let each weapon grant its starting ammo before the bot picks one.
     wait 0.15
@@ -31,6 +33,7 @@ main:
     waitthread expect_weapon local.thrower "models/weapons/m1_garand.tik" "loaded"
 
     local.thrower takeall
+    local.thrower ammo "grenade" 2
     local.thrower weapon "weapons/m2frag_grenade.tik"
     local.frag = waitthread expect_weapon local.thrower "models/weapons/m2frag_grenade.tik" "grenade_only"
     waitthread throw_grenades local.thrower local.target local.frag "grenade_only" 2
@@ -39,7 +42,8 @@ main:
     setcvar "g_bot_manualmove" "1"
     local.thrower takeall
     local.thrower weapon "weapons/colt45.tik"
-    local.thrower weapon "weapons/steilhandgranate.tik"
+    local.thrower ammo "grenade" 1
+    local.thrower weapon "weapons/@second_grenade@.tik"
     wait 0.15
     setcvar "g_bot_manualmove" "0"
     local.pistol = waitthread expect_weapon local.thrower "models/weapons/colt45.tik" "pistol"
@@ -47,7 +51,7 @@ main:
     local.thrower take "pistol"
     local.pistol clip_fill
     println ("BOT_GRENADE_PISTOL_AMMO=" + level.playerammo_pistol)
-    local.stick = waitthread expect_weapon local.thrower "models/weapons/steilhandgranate.tik" "empty_pistol"
+    local.stick = waitthread expect_weapon local.thrower "models/weapons/@second_grenade@.tik" "empty_pistol"
     waitthread throw_grenades local.thrower local.target local.stick "empty_pistol" 1
     waitthread expect_weapon local.thrower "models/weapons/colt45.tik" "melee_fallback"
 
