@@ -173,7 +173,7 @@ void BotController::UpdateBotStates(void)
 
     CheckStates();
 
-    movement.MoveThink(m_botCmd);
+    movement.MoveThink(m_botCmd, rotation);
     rotation.TurnThink(m_botCmd, m_botEyes);
     CheckUse();
 
@@ -212,7 +212,7 @@ void BotController::CheckUse(void)
             m_botCmd.buttons &= ~BUTTON_USE;
             return;
         }
-    } else if (!trace.ent->entity->isSubclassOf(FuncLadder)) {
+    } else if (!trace.ent->entity->isSubclassOf(FuncLadder) || movement.ShouldAvoidLadder(trace.ent->entity)) {
         m_botCmd.buttons &= ~BUTTON_USE;
         return;
     }
@@ -335,29 +335,13 @@ Make the bot face toward the current path
 */
 void BotController::AimAtAimNode(void)
 {
-    Vector goal;
-
-    if (!movement.IsMoving()) {
+    if (!movement.IsMoving() || controlledEnt->GetLadder()) {
         return;
     }
 
-    //goal = movement.GetCurrentGoal();
-    //if (goal != controlledEnt->origin) {
-    //    rotation.AimAt(goal);
-    //}
-
-    if (controlledEnt->GetLadder()) {
-        Vector vAngles = movement.GetCurrentPathDirection().toAngles();
-        vAngles.x      = Q_clamp_float(vAngles.x, -80, 80);
-
-        rotation.SetTargetAngles(vAngles);
-        return;
-    } else {
-        Vector targetAngles;
-        targetAngles   = movement.GetCurrentPathDirection().toAngles();
-        targetAngles.x = 0;
-        rotation.SetTargetAngles(targetAngles);
-    }
+    Vector targetAngles = movement.GetCurrentPathDirection().toAngles();
+    targetAngles.x      = 0;
+    rotation.SetTargetAngles(targetAngles);
 }
 
 /*
