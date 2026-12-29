@@ -35,6 +35,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "windows.h"
 #include "g_bot.h"
 
+#include <cmath>
+
 // We assume that we have limited access to the server-side
 // and that most logic come from the playerstate_s structure
 
@@ -1161,8 +1163,57 @@ void BotController::State_Attack(void)
     }
 }
 
+Vector BotController::LeadGrenadeAim(Sentient& enemy, float remainingChargeTime)
+{
+    const Vector aimPoint     = enemy.centroid;
+    const Vector displacement = enemy.origin - grenadeLeadSample.origin;
+    const int    elapsed      = level.inttime - grenadeLeadSample.time;
+    const bool   consecutive  = grenadeLeadSample.enemy.Pointer() == &enemy && elapsed == level.intframetime;
+    grenadeLeadSample.enemy   = &enemy;
+    grenadeLeadSample.origin  = enemy.origin;
+    grenadeLeadSample.time    = level.inttime;
+
+    // Both positions must come from consecutive visible frames of the same target.
+    if (!consecutive || elapsed <= 0 || elapsed > 200) {
+        return aimPoint;
+    }
+
+    constexpr float minTargetSpeed         = 12.0f;
+    constexpr float maxTargetSpeed         = 400.0f;
+    const Vector    motion                 = displacement * (1000.0f / elapsed);
+    const float     speedSquared           = motion.lengthSquared();
+    const float     horizontalSpeedSquared = motion.lengthXYSquared();
+    if (!std::isfinite(speedSquared) || speedSquared > Square(maxTargetSpeed)
+        || horizontalSpeedSquared < Square(minTargetSpeed)) {
+        return aimPoint;
+    }
+
+    // Stock primary grenades launch around 650 units/s after a minimum charge.
+    // The torso release command runs two animation frames after the button is released.
+    constexpr float stockThrowSpeed   = 650.0f;
+    constexpr float stockReleaseDelay = 0.1f;
+    constexpr float maxLeadTime       = 1.5f;
+    constexpr float maxLeadDistance   = 384.0f;
+    const float releaseDelay = Q_clamp_float(remainingChargeTime + stockReleaseDelay, stockReleaseDelay, maxLeadTime);
+    if (!std::isfinite(releaseDelay)) {
+        return aimPoint;
+    }
+
+    const Vector velocity(motion.x, motion.y, 0.0f);
+    const Vector atLaunch        = aimPoint - controlledEnt->EyePosition() + velocity * releaseDelay;
+    const float  speedDifference = Square(stockThrowSpeed) - horizontalSpeedSquared;
+    const float  alongMotion     = DotProduct(atLaunch, velocity);
+    // Solve the horizontal intercept from the target's estimated position at launch.
+    const float flightTime =
+        (alongMotion + std::sqrt(Square(alongMotion) + speedDifference * atLaunch.lengthXYSquared())) / speedDifference;
+    const float leadTime    = Q_min(releaseDelay + flightTime, maxLeadTime);
+    const float boundedTime = Q_min(leadTime, maxLeadDistance / std::sqrt(horizontalSpeedSquared));
+    return aimPoint + velocity * boundedTime;
+}
+
 void BotController::State_AttackGrenade(Weapon& weapon)
 {
+    static cvar_t  *grenadeLead      = gi.Cvar_Get("g_bot_grenade_lead", "0", 0);
     constexpr float minThrowDistance = 256.0f;
     constexpr float maxThrowDistance = 768.0f;
     const int       viewModelAnim    = controlledEnt->client->ps.iViewModelAnim;
@@ -1204,8 +1255,13 @@ void BotController::State_AttackGrenade(Weapon& weapon)
     }
 
     movement.ClearMove();
+    const float chargeStart = controlledEnt->GetWeaponChargeStartTime();
     // The stock primary projectiles already get upward velocity at launch.
-    const Vector aimPoint = m_pEnemy->centroid;
+    Vector aimPoint = m_pEnemy->centroid;
+    if (grenadeLead->integer && weapon.GetFireType(FIRE_PRIMARY) == FT_PROJECTILE) {
+        const float elapsedCharge = chargeStart ? level.time - chargeStart : 0.0f;
+        aimPoint                  = LeadGrenadeAim(*m_pEnemy, weapon.GetMinChargeTime(FIRE_PRIMARY) - elapsedCharge);
+    }
     rotation.AimAt(aimPoint);
 
     if (!weapon.HasAmmo(FIRE_PRIMARY) || controlledEnt->GetNewActiveWeapon()) {
@@ -1213,7 +1269,6 @@ void BotController::State_AttackGrenade(Weapon& weapon)
     }
 
     // Measure the hold from the player's charge event, which runs during the animation.
-    const float chargeStart = controlledEnt->GetWeaponChargeStartTime();
     if (chargeStart) {
         if (level.time - chargeStart >= weapon.GetMinChargeTime(FIRE_PRIMARY)) {
             return;

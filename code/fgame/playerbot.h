@@ -1,5 +1,5 @@
 /*
-===========================================================================
+====================================================================
 Copyright (C) 2024 the OpenMoHAA team
 
 This file is part of OpenMoHAA source code.
@@ -17,7 +17,7 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with OpenMoHAA source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
-===========================================================================
+====================================================================
 */
 // playerbot.h: Multiplayer bot system.
 
@@ -219,6 +219,12 @@ private:
         int               holdUntil     = 0;
     } cover;
 
+    struct GrenadeLeadSample {
+        SafePtr<Sentient> enemy;
+        Vector            origin;
+        int               time = 0;
+    } grenadeLeadSample;
+
     struct ObjectiveGoal {
         enum class Role {
             Unassigned,
@@ -309,6 +315,7 @@ private:
     void        State_EndAttack(void);
     void        State_Attack(void);
     void        State_AttackGrenade(Weapon& weapon);
+    Vector      LeadGrenadeAim(Sentient& enemy, float remainingChargeTime);
     bool        IsValidEnemy(Sentient *sent) const;
 
     void RecordCoverDamage(const Event& ev);

@@ -1,0 +1,196 @@
+main:
+    level waittill spawn
+    wait 4
+    local.thrower = getentity 2
+    local.target = getentity 3
+    if (!(isBot local.thrower) || !(isBot local.target) || local.thrower.dmteam == local.target.dmteam)
+        waitthread fail "expected two bots on opposing teams"
+
+    local.thrower setspeed 0
+    local.thrower nodamage
+    local.target freezecontrols 1
+    local.target nodamage
+    local.target takeall
+
+    waitthread prepare_throw local.thrower local.target (400 -65 0) 1
+    local.direct = waitthread track_throw local.thrower local.target (0 140 0) "direct"
+    if ((getcvar "g_bot_grenade_lead") != "0")
+        waitthread fail "grenade lead must default to 0"
+    println "BOT_GRENADE_DEFAULT=0"
+
+    setcvar "g_bot_grenade_lead" "1"
+    waitthread prepare_throw local.thrower local.target (400 -65 0) 1
+    local.led = waitthread track_throw local.thrower local.target (0 140 0) "led"
+    if (local.led >= 96 || local.led > local.direct * 0.8)
+        waitthread fail "lead did not bring the stock projectile closer to the moving target"
+    println "BOT_GRENADE_LATERAL_PASS"
+
+    waitthread prepare_throw local.thrower local.target (400 0 0) 1
+    local.stationary = waitthread track_throw local.thrower local.target (0 0 0) "stationary"
+    if (local.stationary >= 96)
+        waitthread fail "enabled lead missed a stationary target"
+    println "BOT_GRENADE_STATIONARY_PASS"
+
+    waitthread prepare_throw local.thrower local.target (400 -60 0) 2
+    waitthread lose_sight local.thrower local.target
+    println "BOT_GRENADE_OCCLUSION_PASS"
+    println "BOT_GRENADE_DONE"
+    stuffcmd "quit"
+end
+
+prepare_throw local.thrower local.target local.offset local.ammo:
+    local.target hide
+    local.thrower.origin = (0 1755.253 128.125) - (940.917 0 0)
+    local.target.origin = local.thrower.origin + local.offset
+    local.thrower.velocity = (0 0 0)
+    local.target.velocity = (0 0 0)
+    setcvar "g_bot_manualmove" "1"
+    local.thrower takeall
+    local.thrower ammo "grenade" local.ammo
+    local.thrower weapon "weapons/m2frag_grenade.tik"
+    wait 0.15
+    setcvar "g_bot_manualmove" "0"
+
+    local.weapon = NULL
+    for (local.frame = 0; local.frame < 60 && local.weapon == NULL; local.frame++)
+    {
+        local.weapon = local.thrower getactiveweap 0
+        if (local.weapon == NULL)
+            waitframe
+    }
+    if (local.weapon == NULL || local.weapon.model != "models/weapons/m2frag_grenade.tik")
+        waitthread fail "expected active stock grenade"
+    local.weapon ammo_in_clip 0
+    local.thrower take "grenade"
+    local.thrower ammo "grenade" local.ammo
+    local.weapon clip_fill
+
+    local.thrower freezecontrols 1
+    local.target show
+    local.angles = vector_toangles (local.target.origin - local.thrower.origin)
+    for (local.frame = 0; local.frame < 4; local.frame++)
+    {
+        local.thrower.angles = local.angles
+        local.thrower.viewangles = local.angles
+        waitframe
+    }
+    if (!(sighttrace (local.thrower.origin + (0 0 64)) (local.target.origin + (0 0 64)) 1))
+        waitthread fail "test positions have no clear line of sight"
+    local.thrower freezecontrols 0
+end
+
+track_throw local.thrower local.target local.velocity local.stage:
+    // Drive the target along the same lane and track the real stock projectile in each run.
+    local.start = local.target.origin
+    local.startTime = level.time
+    local.projectile = NULL
+    for (local.frame = 0; local.frame < 30 && local.projectile == NULL; local.frame++)
+    {
+        local.target.origin = local.start + (local.velocity * (level.time - local.startTime))
+        local.projectile = waitthread find_throw local.thrower
+        if (local.projectile == NULL)
+            waitframe
+    }
+    if (local.projectile == NULL || local.projectile.model != "models/projectiles/m2fgrenade_primary.tik")
+        waitthread fail (local.stage + " did not launch a stock grenade")
+    if (!(sighttrace (local.thrower.origin + (0 0 64)) (local.target.origin + (0 0 64)) 1))
+        waitthread fail (local.stage + " target left the visible lane before launch")
+    if (level.playerammo_grenade != 0)
+        waitthread fail (local.stage + " did not consume one grenade")
+
+    local.direction = local.projectile.velocity
+    local.bearing = local.target.origin - local.projectile.origin
+    local.direction[2] = 0
+    local.bearing[2] = 0
+    local.direction = vector_normalize local.direction
+    local.bearing = vector_normalize local.bearing
+    if (local.stage == "led" && local.direction[1] - local.bearing[1] < 0.12)
+        waitthread fail "grenade did not launch ahead of the visible target"
+    if (local.stage == "stationary" && (vector_dot local.direction local.bearing) < 0.98)
+        waitthread fail "grenade launched away from the stationary target"
+
+    local.closest = 9999
+    for (local.frame = 0; local.frame < 20 && local.projectile != NULL; local.frame++)
+    {
+        // Stop at the far end of the lane before the target reaches the wall.
+        if (level.time - local.startTime <= 1.5)
+            local.target.origin = local.start + (local.velocity * (level.time - local.startTime))
+        local.distance = vector_length (local.projectile.origin - (local.target.origin + (0 0 40)))
+        if (local.distance < local.closest)
+            local.closest = local.distance
+        waitframe
+    }
+    println ("BOT_GRENADE_DISTANCE_" + local.stage + "=" + local.closest)
+    local.target hide
+    for (local.frame = 0; local.frame < 90 && local.projectile != NULL; local.frame++)
+        waitframe
+    if (local.projectile != NULL)
+        waitthread fail (local.stage + " projectile did not expire")
+end local.closest
+
+lose_sight local.thrower local.target:
+    for (local.frame = 0; local.frame < 30 && (local.thrower gettorsostate) != "CHARGE_ATTACK_GRENADE"; local.frame++)
+    {
+        local.target.origin += (0 12 0)
+        waitframe
+    }
+    if ((local.thrower gettorsostate) != "CHARGE_ATTACK_GRENADE")
+        waitthread fail "bot did not start charging before sight was blocked"
+    for (local.frame = 0; local.frame < 4; local.frame++)
+    {
+        local.target.origin += (0 12 0)
+        waitframe
+    }
+
+    // Screen off the lane during the charge, far enough away to leave the muzzle clear.
+    local.lastAim = angles_toforward local.thrower.viewangles
+    local.lastAim[2] = 0
+    local.lastAim = vector_normalize local.lastAim
+    local.blocker = spawn script_origin
+    local.blocker.origin = local.thrower.origin + (240 0 0)
+    local.blocker setsize ( -8 -350 0) (8 350 200)
+    local.blocker solid
+    local.target.origin = local.thrower.origin + (400 -60 0)
+    local.start = local.thrower.origin + (0 0 64)
+    local.end = local.target.origin + (0 0 64)
+    local.edge = (local.end - local.start) * 0.1
+    if (sighttrace (local.start + local.edge) (local.end - local.edge))
+        waitthread fail "occlusion fixture did not block sight"
+
+    local.first = NULL
+    local.threw = 0
+    for (local.frame = 0; local.frame < 80; local.frame++)
+    {
+        local.projectile = waitthread find_throw local.thrower
+        if (local.projectile != NULL && !local.threw)
+        {
+            local.threw = 1
+            local.first = local.projectile
+            local.direction = local.projectile.velocity
+            local.direction[2] = 0
+            local.direction = vector_normalize local.direction
+            if ((vector_dot local.direction local.lastAim) < 0.98)
+                waitthread fail "grenade turned after target moved out of sight"
+        }
+        if (local.projectile != NULL && local.projectile != local.first)
+            waitthread fail "bot started another throw without sight"
+        waitframe
+    }
+    if (!local.threw || level.playerammo_grenade != 1)
+        waitthread fail "expected only the grenade already charging when sight was lost"
+end
+
+find_throw local.thrower:
+    for (local.i = 1; local.i <= $projectile.size; local.i++)
+    {
+        local.candidate = $projectile[local.i]
+        if (local.candidate.owner == local.thrower)
+            end local.candidate
+    }
+end NULL
+
+fail local.message:
+    println ("BOT_GRENADE_FAIL=" + local.message)
+    stuffcmd "quit"
+    wait 1
+end
