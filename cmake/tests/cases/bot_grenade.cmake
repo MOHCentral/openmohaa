@@ -1,0 +1,8 @@
+if(OPENMOHAA_TEST_GAME_DATA AND TARGET "${SERVER_BINARY}" AND TARGET "${GAME_MODULE_BINARY_BASEGAME}")
+    add_test(NAME bot_grenade COMMAND "${CMAKE_COMMAND}"
+        "-DBOT_SERVER=$<TARGET_FILE:${SERVER_BINARY}>"
+        "-DBOT_GAME=$<TARGET_FILE:${GAME_MODULE_BINARY_BASEGAME}>"
+        "-DBOT_DATA=${OPENMOHAA_TEST_GAME_DATA}"
+        -P "${PROJECT_SOURCE_DIR}/tests/run_bot_grenade.cmake")
+    set_tests_properties(bot_grenade PROPERTIES TIMEOUT 60)
+endif()
