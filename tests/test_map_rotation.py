@@ -13,7 +13,7 @@ def check(server, game, data):
     with tempfile.TemporaryDirectory(prefix="openmohaa-rotation-") as directory:
         root = Path(directory)
         home = root / "home"
-        home.mkdir()
+        (home / "main").mkdir(parents=True)
         (root / "main").mkdir()
         for pack in (data / "main").iterdir():
             if pack.is_file() and re.fullmatch(r"pak\d\w*\.pk3", pack.name, re.I):
@@ -39,9 +39,14 @@ def check(server, game, data):
 
         # A same-map restart does not exercise unloading the game module.
         maps = ["dm/mohdm6", "dm/mohdm1"] * 2
+        # Keep the sequence out of the engine's limited startup command array.
+        commands = []
         for index, name in enumerate(maps):
-            command.extend(["+gamemap" if index else "+map", name, "+wait", "250"])
-        command.append("+quit")
+            commands.append(f"{'gamemap' if index else 'map'} {name}")
+            commands.append("wait 250")
+        commands.append("quit")
+        (home / "main" / "rotate.cfg").write_text("\n".join(commands) + "\n")
+        command.extend(["+exec", "rotate.cfg"])
         try:
             result = subprocess.run(
                 command, cwd=root, env={**os.environ, "HOME": str(home)},
@@ -54,6 +59,9 @@ def check(server, game, data):
         log = result.stdout.decode(errors="replace")
         if result.returncode:
             raise RuntimeError(f"Server exited with {result.returncode}\n{log[-2000:]}")
+        counts = re.findall(r"Event system initialized: (\d+) classes (\d+) events", log)
+        if len(counts) != len(maps) or len(set(counts)) != 1 or "0" in counts[0]:
+            raise RuntimeError(f"Expected stable class and event registrations on every load, got {counts}")
         for name in maps:
             for marker in (f"Server: {name}", f"Adding script: 'maps/{name}.scr'", "Server Initialization Complete"):
                 _, found, rest = log.partition(marker)
