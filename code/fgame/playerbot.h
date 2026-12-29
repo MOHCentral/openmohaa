@@ -205,6 +205,12 @@ private:
     SafePtr<Sentient> m_pEnemy;
     int               m_iEnemyEyesTag;
 
+    struct GrenadeLeadSample {
+        SafePtr<Sentient> enemy;
+        Vector            origin;
+        int               time = 0;
+    } grenadeLeadSample;
+
     struct ObjectiveGoal {
         struct Retry {
             SafePtr<Entity> bomb;
@@ -277,6 +283,7 @@ private:
     void        State_EndAttack(void);
     void        State_Attack(void);
     void        State_AttackGrenade(Weapon& weapon);
+    Vector      LeadGrenadeAim(Sentient& enemy, float remainingChargeTime);
     bool        IsValidEnemy(Sentient *sent) const;
 
     static void InitState_Grenade(botfunc_t *func);

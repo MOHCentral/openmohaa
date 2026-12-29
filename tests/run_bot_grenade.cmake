@@ -39,7 +39,11 @@ foreach(folder IN LISTS folders)
         endif()
     endforeach()
 endforeach()
-configure_file("${CMAKE_CURRENT_LIST_DIR}/bot_grenade.scr.in" "${profile}/${BOT_FOLDER}/maps/dm/mohdm1.scr" @ONLY)
+set(scenario bot_grenade)
+if(BOT_GRENADE_LEAD)
+    set(scenario bot_grenade_lead)
+endif()
+configure_file("${CMAKE_CURRENT_LIST_DIR}/${scenario}.scr.in" "${profile}/${BOT_FOLDER}/maps/dm/mohdm1.scr" @ONLY)
 
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env "HOME=${profile}" "${BOT_SERVER}"
@@ -60,7 +64,7 @@ string(REPLACE ";" "" markers "${markers}")
 if(NOT result STREQUAL "0" OR log MATCHES "Script Error|\nBOT_GRENADE_FAIL=")
     message(FATAL_ERROR "Grenade scenario failed (${result}). See ${root}/server.log.${markers}")
 endif()
-foreach(expected IN ITEMS
+set(expected_markers
     "WEAPON_loaded=models/weapons/m1_garand.tik"
     "WEAPON_grenade_only=models/weapons/m2frag_grenade.tik"
     "AMMO_BEFORE_grenade_only=2"
@@ -78,6 +82,10 @@ foreach(expected IN ITEMS
     "WEAPON_melee_fallback=models/weapons/colt45.tik"
     "WEAPON_rearm=models/weapons/m1_garand.tik"
     "DONE")
+if(BOT_GRENADE_LEAD)
+    set(expected_markers "DEFAULT=0" "LATERAL_PASS" "STATIONARY_PASS" "OCCLUSION_PASS" "DONE")
+endif()
+foreach(expected IN LISTS expected_markers)
     string(FIND "\n${log}\n" "\nBOT_GRENADE_${expected}\n" found)
     if(found EQUAL -1)
         message(FATAL_ERROR "Missing ${expected}. See ${root}/server.log.${markers}")
