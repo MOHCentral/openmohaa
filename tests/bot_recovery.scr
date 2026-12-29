@@ -1,0 +1,86 @@
+main:
+    wait 2
+    local.bot = $player
+    println ("BOT_RECOVERY_PLAYER " + (isBot local.bot))
+    println ("BOT_RECOVERY_DEFAULT " + (getcvar "g_bot_recovery"))
+    setcvar "g_bot_recovery" "1"
+
+    local.goal = spawn AttractiveNode origin "320 824 -134"
+    local.goal.stay_time = 120
+    local.goal.distance = 10000
+
+    waitthread reset local.bot (0 824 -134)
+    local.bot freezecontrols 1
+    waitthread sample "hold" local.bot 32
+    local.bot freezecontrols 0
+    waitthread sample "clear" local.bot 25
+
+    // Narrow the lane to rule out either sidestep while leaving a clear retreat.
+    waitthread reset local.bot (0 824 -134)
+    local.near = waitthread wall (40 800 -180) ( -100 -4 0 ) (100 4 160)
+    local.far = waitthread wall (40 848 -180) ( -100 -4 0 ) (100 4 160)
+    local.front = waitthread wall (64 824 -180) ( -4 -24 0 ) (4 24 160)
+    waitthread sample "retreat" local.bot 35
+    local.front remove
+    waitthread sample "replanned" local.bot 25
+
+    // Trap the bot close enough to the front wall that it cannot take a full retreat step.
+    waitthread reset local.bot (40 824 -134)
+    local.goal.origin = (400 824 -134)
+    local.front = waitthread wall (64 824 -180) ( -4 -24 0 ) (4 24 160)
+    local.back = waitthread wall ( -16 824 -180 ) ( -4 -24 0 ) (4 24 160)
+    waitthread sample "boxed" local.bot 85
+    local.front remove
+    waitthread sample "released" local.bot 45
+
+    local.near remove
+    local.far remove
+    local.back remove
+    waitthread reset local.bot (0 824 -152)
+    local.goal.origin = (300 824 -134)
+    waitthread oscillate local.bot
+    waitthread sample "backtracking" local.bot 25
+
+    println "BOT_RECOVERY_DONE"
+end
+
+reset local.bot local.position:
+    setcvar "g_bot_manualmove" "1"
+    local.bot.origin = local.position
+    local.bot.angles = (0 0 0)
+    local.bot.viewangles = (0 0 0)
+    local.bot.velocity = (0 0 0)
+    wait 0.35
+    setcvar "g_bot_manualmove" "0"
+end
+
+wall local.position local.mins local.maxs:
+    local.wall = spawn "models/fx/dummy.tik"
+    local.wall.origin = local.position
+    local.wall setsize local.mins local.maxs
+    local.wall solid
+end local.wall
+
+oscillate local.bot:
+    // Alternate between two positions at the progress checks, then let the bot move normally.
+    local.start = level.time
+    while ((level.time - local.start) < 2.95)
+    {
+        local.elapsed = level.time - local.start
+        if (local.elapsed < 0.5 || (local.elapsed >= 1.5 && local.elapsed < 2.5))
+            local.bot.origin = (0 824 -151.875)
+        else
+            local.bot.origin = (96 824 -151.875)
+        local.bot.velocity = (0 0 0)
+        waitframe
+    }
+end
+
+sample local.scenario local.bot local.count:
+    for (local.i = 0; local.i < local.count; local.i++)
+    {
+        local.pos = local.bot.origin
+        println ("BOT_RECOVERY_SAMPLE " + local.scenario + " " + local.pos[0] + " " + local.pos[1] + " " + local.pos[2])
+        wait 0.1
+    }
+end
