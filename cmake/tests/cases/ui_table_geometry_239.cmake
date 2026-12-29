@@ -1,0 +1,4 @@
+add_executable(test_ui_table_geometry_239 ${CMAKE_SOURCE_DIR}/tests/test_ui_table_geometry_239.cpp)
+target_compile_features(test_ui_table_geometry_239 PRIVATE cxx_std_17)
+add_test(NAME test_ui_table_geometry_239 COMMAND test_ui_table_geometry_239)
+set_tests_properties(test_ui_table_geometry_239 PROPERTIES TIMEOUT 15)
