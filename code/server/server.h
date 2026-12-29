@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/qcommon.h"
 #include "../fgame/bg_public.h"
 #include "../fgame/g_public.h"
+#include "sv_ban_wildcard.h"
 #ifndef DEDICATED
 #  include "../client/snd_local.h"
 #endif
@@ -342,18 +343,6 @@ typedef struct {
 	netprofclient_t netprofile;
 } serverStatic_t;
 
-#define SERVER_MAXBANS	1024
-#define MAX_REASON_LENGTH 128
-
-// Structure for managing bans
-typedef struct serverBan_s {
-	netadr_t ip;
-	// For a CIDR-Notation type suffix
-	int subnet;
-	qboolean isexception;
-	char reason[MAX_REASON_LENGTH];
-} serverBan_t;
-
 //=============================================================================
 
 extern	serverStatic_t	svs;				// persistant server info across maps
@@ -407,9 +396,6 @@ extern	cvar_t	*sv_strictAuth;
 extern	cvar_t	*sv_banFile;
 
 extern  cvar_t  *sv_logContext;
-
-extern	serverBan_t serverBans[SERVER_MAXBANS];
-extern	int serverBansCount;
 
 #ifdef USE_VOIP
 extern	cvar_t	*sv_voip;

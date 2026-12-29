@@ -68,7 +68,7 @@ This option exists since **Medal of Honor: Allied Assault Breakthrough** 2.30, h
 
 ### Managing bans
 
-Thanks to the [ioquake3](https://ioquake3.org/) project, IP bans are supported. Bans are saved in `serverbans.dat` by default, (modifiable with `sv_banFile` varaiable):
+IP bans use the [ioquake3](https://ioquake3.org/) ban system. The server saves all bans and exceptions to `serverbans.dat` by default. Use `sv_banFile` to change the filename.
 
 |Name       |Parameters                                      |Description
 |-----------|------------------------------------------------|-----------
@@ -79,6 +79,14 @@ Thanks to the [ioquake3](https://ioquake3.org/) project, IP bans are supported. 
 |bandel     |ip[*/subnet*] \| num                            |Unbans an IP address or a subnet, the entry number can be specified as an alternative
 |exceptdel  |ip[*/subnet*] \| num                            |Removes a ban exception
 |flushbans  |                                                |Removes all bans
+|banip      |address                                         |Bans an IP address, CIDR range or IPv4 wildcard pattern
+|banipr     |address reason                                  |Bans the address and shows the reason on disconnect and reconnect
+|banid      |clientnum                                       |Bans the IP address of the player in this slot
+|banidr     |clientnum reason                                |Bans the player's IP address with a reason, even if the reason is numeric
+|unbanip    |address                                         |Removes only a ban covering exactly the specified range
+|listips    |[page]                                          |Lists bans without exceptions. Specify page 1–20 for up to 52 bans per page
+
+The [Reborn commands](https://www.mohreborn.com/features/server-admin/banning-kicking-players/) use the same list as `banaddr`. Use `*` in place of any whole IPv4 octet, including in `exceptaddr`, `bandel` and `exceptdel`. A pattern cannot include a CIDR suffix. The pattern `*.*.*.*` matches all IPv4 addresses. Exceptions take priority for both connected players and new connections.
 
 Examples:
 
@@ -86,7 +94,8 @@ Examples:
 - `banaddr 192.168.1.0/24` bans all **192.168.1.x** IP addresses (in the range **192.168.1.0**-**192.168.1.255**).
 - `banaddr 2` bans the IP address of the client **#2**.
 - `banaddr 4 24` bans the subnet of client **#4** - i.e if client .**#4** has IP **192.168.8.4**, then it bans all IPs ranging from **192.168.8.0**-**192.168.8.255**.
-- `exceptaddr 3` ads the IP of client **#3** as an exception.
+- `banipr 10.*.40.15 "Server rules"` bans addresses such as `10.2.40.15` and `10.255.40.15`. Use `unbanip 10.*.40.15` to remove that entry.
+- `exceptaddr 3` adds the IP of client **#3** as an exception.
 - `bandel 192.168.8.4` unbans **192.168.8.4**.
 - `bandel 192.168.1.0/24` unbans the entire **192.168.1.0** subnet (IP ranging from **192.168.1.0**-**192.168.1.255**).
 
