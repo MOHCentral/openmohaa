@@ -46,7 +46,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "slre.h"
 
-#include "md5.h"
+#include "reborn_scripting.h"
 
 #ifdef WIN32
 #    include <direct.h>
@@ -2022,6 +2022,15 @@ Event EV_ScriptThread_TypeOf
     "Returns the type of variable",
     EV_RETURN
 );
+Event EV_ScriptThread_Md5File
+(
+    "md5file",
+    EV_DEFAULT,
+    "s",
+    "filename",
+    "Returns the MD5 checksum of a game-relative file.",
+    EV_RETURN
+);
 Event EV_ScriptThread_Md5String
 (
     "md5string",
@@ -2295,6 +2304,7 @@ CLASS_DECLARATION(Listener, ScriptThread, NULL) {
     {&EV_ScriptThread_GetSinH,                 &ScriptThread::EventSinH               },
     {&EV_ScriptThread_GetTanH,                 &ScriptThread::EventTanH               },
     {&EV_ScriptThread_strncpy,                 &ScriptThread::StringBytesCopy         },
+    {&EV_ScriptThread_Md5File,                 &ScriptThread::Md5File                 },
     {&EV_ScriptThread_Md5String,               &ScriptThread::Md5String               },
     {&EV_ScriptThread_GetEntity,               &ScriptThread::GetEntByEntnum          },
     {&EV_ScriptThread_TypeOf,                  &ScriptThread::TypeOfVariable          },
@@ -7015,110 +7025,15 @@ void ScriptThread::EventFmod(Event *ev)
     ev->AddFloat((float)res);
 }
 
-int checkMD5(const char *filepath, char *md5Hash, size_t destSize)
-{
-    md5_state_t state;
-    md5_byte_t  digest[16];
-    int         di;
-
-    FILE  *f         = NULL;
-    char  *buff      = NULL;
-    size_t filesize  = 0;
-    size_t bytesread = 0;
-
-    f = fopen(filepath, "rb");
-
-    if (f == NULL) {
-        return -1;
-    }
-
-    fseek(f, 0, SEEK_END);
-    filesize = ftell(f);
-    rewind(f);
-
-    //gi.Printf("Size: %i\n", filesize);
-
-    buff = (char *)gi.Malloc(filesize + 1);
-
-    if (buff == NULL) {
-        fclose(f);
-        Com_Printf("error0\n");
-        return -2;
-    }
-
-    buff[filesize] = '\0';
-
-    bytesread = fread(buff, 1, filesize, f);
-
-    if (bytesread < filesize) {
-        gi.Free(buff);
-        fclose(f);
-        Com_Printf("error1: %zi\n", bytesread);
-        return -3;
-    }
-
-    fclose(f);
-
-    md5_init(&state);
-    md5_append(&state, (const md5_byte_t *)buff, filesize);
-    md5_finish(&state, digest);
-
-    for (di = 0; di < 16; ++di) {
-        Com_sprintf(md5Hash + di * 2, destSize - di * 2, "%02x", digest[di]);
-    }
-
-    gi.Free(buff);
-
-    return 0;
-}
-
-int checkMD5String(const char *string, char *md5Hash, size_t destSize)
-{
-    md5_state_t state;
-    md5_byte_t  digest[16];
-    int         di;
-
-    char  *buff      = NULL;
-    size_t stringlen = 0;
-
-    stringlen = strlen(string);
-
-    buff = (char *)gi.Malloc(stringlen + 1);
-
-    if (buff == NULL) {
-        return -1;
-    }
-
-    buff[stringlen] = '\0';
-    memcpy(buff, string, stringlen);
-
-    md5_init(&state);
-    md5_append(&state, (const md5_byte_t *)buff, stringlen);
-    md5_finish(&state, digest);
-
-    for (di = 0; di < 16; ++di) {
-        Com_sprintf(md5Hash + di * 2, destSize - di * 2, "%02x", digest[di]);
-    }
-
-    gi.Free(buff);
-
-    return 0;
-}
-
 void ScriptThread::Md5File(Event *ev)
 {
-    char hash[64];
-    str  filename;
-    int  ret = 0;
-
     if (ev->NumArgs() != 1) {
         throw ScriptException("Wrong arguments count for md5file!\n");
     }
 
-    filename = ev->GetString(1);
-
-    ret = checkMD5(filename, hash, sizeof(hash));
-    if (ret != 0) {
+    char      hash[reborn::HashSize];
+    const str filename = ev->GetString(1);
+    if (!reborn::HashFile({filename.c_str(), filename.length()}, hash, sizeof(hash), gi.FS_ReadFile, gi.FS_FreeFile)) {
         ev->AddInteger(-1);
         throw ScriptException("Error while generating MD5 checksum for file - md5file!\n");
     }
@@ -7144,81 +7059,26 @@ void ScriptThread::StringBytesCopy(Event *ev)
 
 void ScriptThread::Md5String(Event *ev)
 {
-    char hash[64];
-    str  text;
-    int  ret = 0;
-
     if (ev->NumArgs() != 1) {
         throw ScriptException("Wrong arguments count for md5string!\n");
     }
 
-    text = ev->GetString(1);
-
-    ret = checkMD5String(text, hash, sizeof(hash));
-    if (ret != 0) {
+    char      hash[reborn::HashSize];
+    const str text = ev->GetString(1);
+    if (!reborn::HashBytes(text.c_str(), text.length(), hash, sizeof(hash))) {
         ev->AddInteger(-1);
-        throw ScriptException("Error while generating MD5 checksum for strin!\n");
+        throw ScriptException("Error while generating MD5 checksum for string - md5string!\n");
     }
 
     ev->AddString(hash);
 }
 
-scriptedEvType_t EventNameToType(const char *eventname, char *fullname)
-{
-    scriptedEvType_t evType;
-
-    const char *eventname_full;
-
-    if (strcmp(eventname, "connected") == 0) {
-        eventname_full = "ConnectedEvent";
-        evType         = SE_CONNECTED;
-    } else if (strcmp(eventname, "disconnected") == 0) {
-        eventname_full = "DisconnectedEvent";
-        evType         = SE_DISCONNECTED;
-    } else if (strcmp(eventname, "spawn") == 0) {
-        eventname_full = "SpawnEvent";
-        evType         = SE_SPAWN;
-    } else if (strcmp(eventname, "damage") == 0) {
-        eventname_full = "DamageEvent";
-        evType         = SE_DAMAGE;
-    } else if (strcmp(eventname, "kill") == 0) {
-        eventname_full = "KillEvent";
-        evType         = SE_KILL;
-    } else if (strcmp(eventname, "keypress") == 0) {
-        eventname_full = "KeypressEvent";
-        evType         = SE_KEYPRESS;
-    } else if (strcmp(eventname, "intermission") == 0) {
-        eventname_full = "IntermissionEvent";
-        evType         = SE_INTERMISSION;
-    } else if (strcmp(eventname, "servercommand") == 0) {
-        eventname_full = "ServerCommandEvent";
-        evType         = SE_SERVERCOMMAND;
-    } else if (strcmp(eventname, "changeteam") == 0) {
-        eventname_full = "ChangeTeamEvent";
-        evType         = SE_CHANGETEAM;
-    } else {
-        return SE_DEFAULT;
-    }
-
-    if (fullname != NULL) {
-        strcpy(fullname, eventname_full);
-    }
-
-    return evType;
-}
-
 void ScriptThread::RegisterEvent(Event *ev)
 {
-    str              eventname;
-    char             eventname_full[64];
-    scriptedEvType_t evType;
-
     ScriptDeprecatedAltMethod("event_subscribe");
 
-    eventname = ev->GetString(1);
-
-    evType = EventNameToType(eventname, eventname_full);
-
+    const str              eventname = ev->GetString(1);
+    const scriptedEvType_t evType    = EventNameToType(eventname.c_str());
     if (evType == SE_DEFAULT) {
         ev->AddInteger(0);
         throw ScriptException("Wrong event type name for registerev!\n");
@@ -7230,55 +7090,31 @@ void ScriptThread::RegisterEvent(Event *ev)
     }
 
     scriptedEvents[evType].label.SetThread(ev->GetValue(2));
-
-    if (evType == SE_KEYPRESS) {
-        gi.cvar_set("sv_keypressevents", "1");
-    } else if (evType == SE_SERVERCOMMAND) {
-        gi.cvar_set("sv_servercmdevents", "1");
-    }
-
+    UpdateScriptEventCvar(evType);
     ev->AddInteger(0);
 }
 
 void ScriptThread::UnregisterEvent(Event *ev)
 {
-    str              eventname;
-    int              numArgs = 0;
-    scriptedEvType_t evType;
-
     ScriptDeprecatedAltMethod("event_unsubscribe");
 
-    eventname = ev->GetString(1);
-
-    evType = EventNameToType(eventname, NULL);
-
-    if (evType == scriptedEvType_t(~0u)) {
-        ev->AddInteger(0);
-        throw ScriptException("Wrong event type name for unregisterev!\n");
-    }
-
-    numArgs = ev->NumArgs();
-
-    if (numArgs != 1) {
+    if (ev->NumArgs() != 1) {
         throw ScriptException("Wrong arguments count for unregisterev!\n");
     }
 
-    eventname = ev->GetString(1);
-
-    if (!scriptedEvents[evType].IsRegistered()) {
+    const scriptedEvType_t evType = EventNameToType(ev->GetString(1).c_str());
+    switch (reborn::UnregisterEvent(evType, scriptedEvents)) {
+    case reborn::UnregisterResult::Invalid:
+        ev->AddInteger(0);
+        throw ScriptException("Wrong event type name for unregisterev!\n");
+    case reborn::UnregisterResult::NotRegistered:
         ev->AddInteger(1);
         return;
+    case reborn::UnregisterResult::Removed:
+        UpdateScriptEventCvar(evType);
+        ev->AddInteger(0);
+        return;
     }
-
-    scriptedEvents[evType].label.Set("");
-
-    if (evType == SE_KEYPRESS) {
-        gi.cvar_set("sv_keypressevents", "0");
-    } else if (evType == SE_SERVERCOMMAND) {
-        gi.cvar_set("sv_servercmdevents", "0");
-    }
-
-    ev->AddInteger(0);
 }
 
 void ScriptThread::SubscribeEvent(Event *ev)

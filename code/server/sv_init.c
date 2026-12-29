@@ -333,6 +333,11 @@ void SV_SetUserinfo( int index, const char *val ) {
 		val = "";
 	}
 
+	// Game-side overrides must keep the same private-field boundary.
+	char userinfo[MAX_INFO_STRING];
+	Q_strncpyz(userinfo, val, sizeof(userinfo));
+	SV_StripNamePassword(userinfo);
+	val = userinfo;
 	Q_strncpyz( svs.clients[index].userinfo, val, sizeof( svs.clients[ index ].userinfo ) );
 	Q_strncpyz( svs.clients[index].name, Info_ValueForKey( val, "name" ), sizeof(svs.clients[index].name) );
 }
@@ -434,6 +439,7 @@ void SV_Startup( void ) {
 	SV_ClientsAlloc();
 
 	svs.initialized = qtrue;
+	SV_AdminStartup();
 	memset( last_mapname, 0, sizeof( last_mapname ) );
 
 	SV_InitGamespy();
@@ -874,6 +880,7 @@ void SV_SpawnServer( const char *server, qboolean loadgame, qboolean restart, qb
 						// when we get the next packet from a connected client,
 						// the new gamestate will be sent
 						svs.clients[ i ].state = CS_CONNECTED;
+						SV_ResetPingKick( &svs.clients[ i ] );
 					}
 				}
 				else
@@ -1076,6 +1083,7 @@ void SV_Init (void)
 	sv_dlRate = Cvar_Get("sv_dlRate", "100", CVAR_ARCHIVE | CVAR_SERVERINFO);
 	sv_minPing = Cvar_Get( "sv_minPing", "0", CVAR_ARCHIVE | CVAR_SERVERINFO );
 	sv_maxPing = Cvar_Get( "sv_maxPing", "0", CVAR_ARCHIVE | CVAR_SERVERINFO );
+	SV_InitPingKick();
 	// Flood protect causes some annoyance like when trying to reload the weapon while checking scores
 	// so it's disabled by default.
 
@@ -1117,6 +1125,8 @@ void SV_Init (void)
 		sv_master[index] = Cvar_Get(va("sv_master%d", index + 1), "", CVAR_ARCHIVE);
 
 	sv_reconnectlimit = Cvar_Get ("sv_reconnectlimit", "3", 0);
+	sv_maxconnperip = Cvar_Get ("sv_maxconnperip", "0", 0);
+	sv_remotetoolip = Cvar_Get ("sv_remotetoolip", "", 0);
 	sv_showloss = Cvar_Get ("sv_showloss", "0", 0);
 	sv_padPackets = Cvar_Get ("sv_padPackets", "0", 0);
 	sv_killserver = Cvar_Get ("sv_killserver", "0", 0);
@@ -1134,6 +1144,7 @@ void SV_Init (void)
 	sv_strictAuth = Cvar_Get ("sv_strictAuth", "1", CVAR_ARCHIVE );
 #endif
 	sv_banFile = Cvar_Get("sv_banFile", "serverbans.dat", CVAR_ARCHIVE);
+	SV_NameFilterInit();
 
     // Added in OPM
     sv_logContext = Cvar_Get("sv_logContext", "1", 0);

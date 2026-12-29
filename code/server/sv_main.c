@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "server.h"
+#include "sv_netlimit.h"
 #include "../gamespy/sv_gamespy.h"
 #include "../gamespy/sv_gqueryreporting.h"
 
@@ -46,6 +47,8 @@ cvar_t	*sv_privateClients;		// number of clients reserved for password
 cvar_t	*sv_hostname;
 cvar_t	*sv_master[ MAX_MASTER_SERVERS ];		// master server ip address
 cvar_t	*sv_reconnectlimit;		// minimum seconds between connect messages
+cvar_t	*sv_maxconnperip;
+cvar_t	*sv_remotetoolip;
 cvar_t	*sv_showloss;			// report when usercmds are lost
 cvar_t	*sv_padPackets;			// add nop bytes to messages
 cvar_t	*sv_killserver;			// menu system can set to 1 to shut server down
@@ -474,6 +477,11 @@ Rate limit for a particular address
 ================
 */
 qboolean SVC_RateLimitAddress( netadr_t from, int burst, int period ) {
+	// Added in OPM: only bypass the per-address bucket.
+	if ( SV_IsRemoteToolAddress( from ) ) {
+		return qfalse;
+	}
+
 	leakyBucket_t *bucket = SVC_BucketForAddress( from, burst, period );
 
 	return SVC_RateLimit( bucket, burst, period );
@@ -909,6 +917,8 @@ static void SV_CalcPings( void ) {
 		// let the game dll know about the ping
 		ps = SV_GameClientNum( i );
 		ps->ping = cl->ping;
+
+		SV_CheckPingKick( cl, count );
 	}
 }
 
@@ -1146,6 +1156,7 @@ void SV_Frame( int msec ) {
 		return;
 	}
 
+	SV_AdminFrame();
 	SV_NET_UpdateAllNetProfileInfo();
 
 	// allow pause if only the local client is connected

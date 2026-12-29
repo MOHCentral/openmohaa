@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "navigate.h"
 #include "lodthing.h"
 #include "player.h"
+#include "scriptmaster.h"
 #include <scriptcompiler.h>
 #include "playerbot.h"
 #include "consoleevent.h"
@@ -147,6 +148,7 @@ void G_InitConsoleCommands(void)
     for (const char **cmd = G_ForwardedCommands; *cmd; ++cmd) {
         gi.AddCommand(*cmd, NULL);
     }
+    G_InitChatFilter();
 
     for (cmds = G_ConsoleCmds; cmds->command != NULL; cmds++) {
         gi.AddCommand(cmds->command, NULL);
@@ -162,6 +164,26 @@ qboolean G_ConsoleCommand(void)
     result = qfalse;
     try {
         cmd = gi.Argv(0);
+
+        // Only the engine console enters here. Client commands use G_ProcessClientCommand.
+        if (!Q_stricmp(cmd, "sv_setadminrights")) {
+            if (gi.Argc() == 3) {
+                int slot = atoi(gi.Argv(1));
+                int rights = atoi(gi.Argv(2));
+                if (slot >= 0 && slot < game.maxclients && rights >= 0 && rights <= 16383) {
+                    Entity *entity = g_entities[slot].entity;
+                    if (entity && entity->IsSubclassOfPlayer()) {
+                        static_cast<Player *>(entity)->m_iAdminRights = rights;
+                    }
+                }
+            }
+            return qtrue;
+        }
+
+        // These commands must never enter the shared client command table.
+        if (G_ChatFilterCommand(cmd)) {
+            return qtrue;
+        }
 
         for (cmds = G_ConsoleCmds; cmds->command != NULL; cmds++) {
             if (!Q_stricmp(cmd, cmds->command)) {
@@ -195,6 +217,39 @@ void G_ClientCommand(gentity_t *ent)
     catch (const char *error) {
         G_ExitWithError(error);
     }
+}
+
+void Player::EventKeypress(Event *ev)
+{
+    if (!scriptDelegate_keypress.HasListeners() && !scriptedEvents[SE_KEYPRESS].IsRegistered()) {
+        return;
+    }
+
+    Event *event = new Event;
+    event->AddEntity(this);
+    event->AddInteger(ev->NumArgs() ? reborn::ParseKeyId(ev->GetString(1).c_str()) : 0);
+    scriptDelegate_keypress.Trigger(this, *event);
+    scriptedEvents[SE_KEYPRESS].Trigger(event);
+}
+
+void Player::EventServerCommand(Event *ev)
+{
+    if (!scriptDelegate_serverCommand.HasListeners() && !scriptedEvents[SE_SERVERCOMMAND].IsRegistered()) {
+        return;
+    }
+
+    // scmd is an explicit script notification. Never run its payload as a console command.
+    std::string command, args;
+    if (!reborn::ParseServerCommand(*ev, command, args)) {
+        return;
+    }
+
+    Event *event = new Event;
+    event->AddEntity(this);
+    event->AddString(command.c_str());
+    event->AddString(args.c_str());
+    scriptDelegate_serverCommand.Trigger(this, *event);
+    scriptedEvents[SE_SERVERCOMMAND].Trigger(event);
 }
 
 qboolean G_ProcessClientCommand(gentity_t *ent)
@@ -345,9 +400,8 @@ void G_Say(gentity_t *ent, qboolean team, qboolean arg0)
         return;
     }
 
-    if (!ent->entity) {
-        // just in case we're not joined yet.
-        team = false;
+    if (!ent || !ent->entity) {
+        return;
     }
 
     if (!DM_FLAG(DF_MODELTEAMS | DF_SKINTEAMS)) {
@@ -356,6 +410,9 @@ void G_Say(gentity_t *ent, qboolean team, qboolean arg0)
 
     const char *command = arg0 ? gi.Argv(0) : nullptr;
     const char *args = gi.Args();
+    if (!G_AllowChat(*static_cast<Player *>(ent->entity), args)) {
+        return;
+    }
     G_FormatChatText(text, sizeof(text), ent->client->pers.netname,
                      args, command, team, arg0);
 

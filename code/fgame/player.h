@@ -39,6 +39,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "dm_manager.h"
 #include "scriptdelegate.h"
 #include "player_held_use.h"
+#include "chatfilter.h"
 
 extern Event EV_Player_EndLevel;
 extern Event EV_Player_GiveCheat;
@@ -325,6 +326,9 @@ public:
     static ScriptDelegate scriptDelegate_damage;
     static ScriptDelegate scriptDelegate_kill;
     static ScriptDelegate scriptDelegate_textMessage;
+    static ScriptDelegate scriptDelegate_keypress;
+    static ScriptDelegate scriptDelegate_serverCommand;
+    static ScriptDelegate scriptDelegate_changeTeam;
 
 public:
     int m_iNumObjectives;
@@ -370,6 +374,8 @@ public:
     ScriptThreadLabel m_killedLabel;
     bool              m_bConnected;
     str               m_lastcommand;
+    int               m_iAdminRights = 0;
+    PlayerChatState   m_chat;
 
     VoteUpload *voteUpload;
 
@@ -806,6 +812,8 @@ public:
     void GetTeamDialogPrefix(str& outPrefix);
     void PlayInstantMessageSound(const char *name);
     void EventDMMessage(Event *ev);
+    void EventKeypress(Event *ev);
+    void EventServerCommand(Event *ev);
     //====
     // Added in 2.30
     str GetBattleLanguageCondition() const;
@@ -853,6 +861,7 @@ public:
     int  GetNumDeaths() const;
     void AddKills(int num);
     void AddDeaths(int num);
+    void AllowedMaps(Event *ev);
     void CallVote(Event *ev);
     void Vote(Event *ev);
     void RetrieveVoteOptions(Event *ev); // Added in 2.0

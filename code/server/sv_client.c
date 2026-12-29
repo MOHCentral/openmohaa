@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // sv_client.c -- server code for dealing with clients
 
 #include "server.h"
+#include "sv_netlimit.h"
 #include "../gamespy/sv_gamespy.h"
 #include "../qcommon/bg_compat.h"
 
@@ -193,50 +194,6 @@ void SV_AuthorizeIpPacket( netadr_t from ) {
 
 /*
 ==================
-SV_IsBanned
-
-Check whether a certain address is banned
-Returns the reason string if available
-==================
-*/
-
-static qboolean SV_IsBanned(netadr_t *from, qboolean isexception, char *reason, int reason_size)
-{
-	int index;
-	serverBan_t *curban;
-	
-	if(reason && reason_size > 0) {
-		reason[0] = '\0';
-	}
-	
-	if(!isexception)
-	{
-		// If this is a query for a ban, first check whether the client is excepted
-		if(SV_IsBanned(from, qtrue, NULL, 0))
-			return qfalse;
-	}
-	
-	for(index = 0; index < serverBansCount; index++)
-	{
-		curban = &serverBans[index];
-		
-		if(curban->isexception == isexception)
-		{
-			if(NET_CompareBaseAdrMask(curban->ip, *from, curban->subnet)) {
-				// Copy the ban reason if available and a buffer was provided
-				if(reason && reason_size > 0 && curban->reason[0]) {
-					Q_strncpyz(reason, curban->reason, reason_size);
-				}
-				return qtrue;
-			}
-		}
-	}
-	
-	return qfalse;
-}
-
-/*
-==================
 FindChallenge
 
 Find or create challenge, from the specified ip address
@@ -381,17 +338,28 @@ void SV_DirectConnect( netadr_t from ) {
 	qboolean	compat = qfalse;
 #endif
 	challenge_t* ch;
-	char        banReason[MAX_REASON_LENGTH];
+	const serverBan_t *ban;
 
-	Q_strncpyz( userinfo, Cmd_Argv(1), sizeof(userinfo) );
-	Com_DPrintf ("SVC_DirectConnect ()\n>>>%s<<<\n", userinfo);
+	denied = SV_NameFilterCheck(Cmd_Argv(1), NULL);
+	if (denied) {
+		SV_NET_OutOfBandPrint(&svs.netprofile, from, "droperror\n%s\n", denied);
+		return;
+	}
+	Q_strncpyz(userinfo, Cmd_Argv(1), sizeof(userinfo));
+	SV_AdminStripUserinfo(userinfo);
+	if (!SV_AdminNameAllowed(NULL, Info_ValueForKey(userinfo, "name"))) {
+		SV_NET_OutOfBandPrint(&svs.netprofile, from, "droperror\nName unavailable");
+		return;
+	}
+	Com_DPrintf("SVC_DirectConnect ()\n");
 	
 	// Check whether this client is banned.
-	if(SV_IsBanned(&from, qfalse, banReason, sizeof(banReason)))
+	ban = SV_FindBan(&from);
+	if (ban)
 	{
-		if(banReason[0]) {
-			SV_NET_OutOfBandPrint( &svs.netprofile, from, "droperror\nYou are banned from this server.\nReason: %s\n", banReason);
-            Com_DPrintf("    rejected connect due to banned IP for reason: %s\n", banReason);
+		if(ban->reason[0]) {
+			SV_NET_OutOfBandPrint( &svs.netprofile, from, "droperror\nYou are banned from this server.\nReason: %s\n", ban->reason);
+            Com_DPrintf("    rejected connect due to banned IP for reason: %s\n", ban->reason);
 		} else {
 			SV_NET_OutOfBandPrint( &svs.netprofile, from, "droperror\nYou are banned from this server.\n");
             Com_DPrintf("    rejected connect due to banned IP (reason unspecified)\n");
@@ -443,23 +411,13 @@ void SV_DirectConnect( netadr_t from ) {
 	challenge = atoi( Info_ValueForKey( userinfo, "challenge" ) );
 	qport = atoi( Info_ValueForKey( userinfo, "qport" ) );
 
-	// quick reject
-	for (i=0,cl=svs.clients ; i < svs.iNumClients ; i++,cl++) {
-		if ( cl->state == CS_FREE ) {
-			continue;
-		}
-		if ( NET_CompareBaseAdr( from, cl->netchan.remoteAddress )
-			&& ( cl->netchan.qport == qport 
-			|| from.port == cl->netchan.remoteAddress.port ) ) {
-			if (( svs.time - cl->lastConnectTime) 
-				< (sv_reconnectlimit->integer * 1000)) {
-				Com_DPrintf ("%s:reconnect rejected : too soon\n", NET_AdrToString (from));
-				return;
-			}
-			break;
-		}
+	// Changed in OPM: keep the reconnect slot for reuse after challenge validation.
+	newcl = SV_FindReconnectClient( from, qport );
+	if ( newcl && svs.time - newcl->lastConnectTime < sv_reconnectlimit->integer * 1000 ) {
+		Com_DPrintf ("%s:reconnect rejected : too soon\n", NET_AdrToString (from));
+		return;
 	}
-	
+
 	// don't let "ip" overflow userinfo string
 	if ( NET_IsLocalAddress (from) )
 		ip = "localhost";
@@ -525,28 +483,15 @@ void SV_DirectConnect( netadr_t from ) {
 		challengeptr->connected = qtrue;
 	}
 
-	newcl = &temp;
-	Com_Memset (newcl, 0, sizeof(client_t));
+	if ( newcl ) {
+		Com_Printf ("%s:reconnect\n", NET_AdrToString (from));
+		goto gotnewcl;
+	}
 
-	// if there is already a slot for this ip, reuse it
-	for (i=0,cl=svs.clients ; i < svs.iNumClients ; i++,cl++) {
-		if ( cl->state == CS_FREE ) {
-			continue;
-		}
-		if ( NET_CompareBaseAdr( from, cl->netchan.remoteAddress )
-			&& ( cl->netchan.qport == qport 
-			|| from.port == cl->netchan.remoteAddress.port ) ) {
-			Com_Printf ("%s:reconnect\n", NET_AdrToString (from));
-			newcl = cl;
-
-			// this doesn't work because it nukes the players userinfo
-
-//			// disconnect the client from the game first so any flags the
-//			// player might have are dropped
-//			VM_Call( gvm, GAME_CLIENT_DISCONNECT, newcl - svs.clients );
-			//
-			goto gotnewcl;
-		}
+	// Added in OPM: only new slots are subject to the per-IP cap.
+	if ( SV_ConnectionLimitReached( from ) ) {
+		SV_NET_OutOfBandPrint( &svs.netprofile, from, "droperror\nToo many connections from your IP address.\n" );
+		return;
 	}
 
 	// find a client slot
@@ -611,6 +556,8 @@ gotnewcl:
 	// build a new connection
 	// accept the new client
 	// this is the only place a client_t is ever initialized
+	SV_AdminReset(newcl);
+	Com_Memset( &temp, 0, sizeof(temp) );
 	*newcl = temp;
 	clientNum = newcl - svs.clients;
 	ent = SV_GentityNum( clientNum );
@@ -659,7 +606,10 @@ gotnewcl:
 		newcl->gamespyId = ch->gamespyId;
 	}
 
-	SV_UserinfoChanged( newcl );
+	// Already validated and stripped before ClientConnect.
+	if (!SV_UserinfoChanged(newcl, NULL)) {
+		return;
+	}
 
 	if (sv_netprofile->integer) {
 		SV_NET_UpdateClientNetProfileInfo(&newcl->netprofile, newcl->rate);
@@ -721,7 +671,9 @@ void SV_FreeClient(client_t *client)
 	client->queuedVoipPackets = 0;
 #endif
 
+	SV_AdminReset(client);
 	SV_Netchan_FreeQueue(client);
+	SV_ResetPingKick( client );
 	SV_CloseDownload(client);
 }
 
@@ -908,6 +860,7 @@ void SV_ClientEnterWorld( client_t *client, usercmd_t *cmd ) {
 
 	Com_DPrintf( "Going from CS_PRIMED to CS_ACTIVE for %s\n", client->name );
 	client->state = CS_ACTIVE;
+	SV_ResetPingKick( client );
 
 	// resend all configstrings using the cs commands since these are
 	// no longer sent when the client is CS_PRIMED
@@ -929,6 +882,7 @@ void SV_ClientEnterWorld( client_t *client, usercmd_t *cmd ) {
 
 	// call the game begin function
 	ge->ClientBegin( ( gentity_t * )ent, cmd );
+	SV_AdminSync(client);
 
 	//
 	// Added in OPM
@@ -1520,12 +1474,21 @@ Pull specific info from a newly changed userinfo string
 into a more C friendly form.
 =================
 */
-void SV_UserinfoChanged( client_t *cl ) {
+qboolean SV_UserinfoChanged( client_t *cl, char *input ) {
 	char	*val;
 	char	*ip;
 	int		i;
 	int	len;
 	char oldname[MAX_NAME_LENGTH];
+
+	if (input) {
+		const char *denied = SV_NameFilterCheck(input, cl->userinfo);
+		if (denied) {
+			SV_DropClient(cl, denied);
+			return qfalse;
+		}
+		Q_strncpyz(cl->userinfo, input, sizeof(cl->userinfo));
+	}
 
     // Added in OPM
 	Q_strncpyz( oldname, cl->name, sizeof(oldname) );
@@ -1623,11 +1586,12 @@ void SV_UserinfoChanged( client_t *cl ) {
 	else
 		len = strlen( ip ) + 4 + strlen( cl->userinfo );
 
-	if( len >= MAX_INFO_STRING )
+	if( len >= MAX_INFO_STRING ) {
 		SV_DropClient( cl, "userinfo string length exceeded" );
-	else
-		Info_SetValueForKey( cl->userinfo, "ip", ip );
-
+		return qfalse;
+	}
+	Info_SetValueForKey( cl->userinfo, "ip", ip );
+	return qtrue;
 }
 
 
@@ -1637,9 +1601,14 @@ SV_UpdateUserinfo_f
 ==================
 */
 static void SV_UpdateUserinfo_f( client_t *cl ) {
-	Q_strncpyz( cl->userinfo, Cmd_Argv(1), sizeof(cl->userinfo) );
-
-	SV_UserinfoChanged( cl );
+	if (!SV_AdminNameAllowed(cl, Info_ValueForKey(Cmd_Argv(1), "name"))) {
+		SV_SendServerCommand(cl, "print \"Name unavailable\n\"");
+		return;
+	}
+	if (!SV_UserinfoChanged(cl, Cmd_Argv(1))) {
+		return;
+	}
+	SV_AdminStripUserinfo(cl->userinfo);
 	// call prog code to allow overrides
 	ge->ClientUserinfoChanged( ( gentity_t * )SV_GentityNum( cl - svs.clients ), cl->userinfo );
 }
@@ -1712,9 +1681,18 @@ void SV_ExecuteClientCommand( client_t *cl, const char *s, qboolean clientOK ) {
 	
 	Cmd_TokenizeString( s );
 
+	if (SV_AdminClientCommand(cl, clientOK)) {
+		return;
+	}
+	if (developer->integer == 2 && Q_stricmp(Cmd_Argv(0), "userinfo")) {
+		Com_DPrintf("clientCommand: %s : %i : %s\n", cl->name, cl->lastClientCommand,
+			Q_stristr(s, "cl_namepass") || Q_stristr(s, "protname") ? "[private]" : s);
+	}
+
 	// see if it is a server level command
 	for (u=ucmds ; u->name ; u++) {
-		if (!strcmp (Cmd_Argv(0), u->name) ) {
+		if (!strcmp(Cmd_Argv(0), u->name) ||
+			(u->func == SV_UpdateUserinfo_f && !Q_stricmp(Cmd_Argv(0), u->name))) {
 			u->func( cl );
 			bProcessed = qtrue;
 			break;
@@ -1765,11 +1743,6 @@ static qboolean SV_ClientCommand( client_t *cl, msg_t *msg ) {
 		return qtrue;
 	}
 
-	if( developer->integer == 2 ) {
-        // don't spam the console with client commands in production
-		Com_DPrintf( "clientCommand: %s : %i : %s\n", cl->name, seq, s );
-	}
-
 	// drop the connection if we have somehow lost commands
 	if ( seq > cl->lastClientCommand + 1 ) {
 		Com_Printf( "Client %s lost %i clientCommands\n", cl->name, 
@@ -1806,7 +1779,17 @@ static qboolean SV_ClientCommand( client_t *cl, msg_t *msg ) {
 	// It's the reason why clients often get the 'bad command byte' error in multiplayer, after spawning a model or using 'give all'.
 	//==
 	cl->lastClientCommand = seq;
-	Com_sprintf(cl->lastClientCommandString, sizeof(cl->lastClientCommandString), "%s", s);
+	// Legacy netchan encoding requires the exact acknowledged command bytes.
+	const char *saved = s;
+#ifdef LEGACY_PROTOCOL
+	if (!cl->compat)
+#endif
+	{
+		if (Q_stristr(s, "cl_namepass")) {
+			saved = "userinfo";
+		}
+	}
+	Q_strncpyz(cl->lastClientCommandString, saved, sizeof(cl->lastClientCommandString));
 
 	// Actual execution of the command
 	SV_ExecuteClientCommand( cl, s, clientOk );

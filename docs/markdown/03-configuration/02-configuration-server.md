@@ -54,6 +54,35 @@ This sets the elapsed time at which the game ends, the winner being the player w
 
 In round and objective matches, this is the maximum time at which a player can join a team without being put in spectator. Defaults to `30`.
 
+### Player voting
+
+`g_allowvote` enables voting by default. Set it to `0` to disable voting, including the Spearhead and Breakthrough menus.
+
+`g_votetimeout` sets the duration in minutes when a vote starts. It defaults to `0.5` (30 seconds) and accepts values from `0.1` to `5`. A passed vote runs three seconds later. Players must wait for that command to run before calling another vote.
+
+Set `g_voteprogress 1` to show the proposal, yes and no counts, percentages of eligible players, and seconds remaining. The server also shows this information automatically when either whitelist exists or the duration differs from 30 seconds. Updates appear when the tally changes and every five seconds.
+
+The server reads two optional files from the game search path when a map loads. Use one entry per line. Matching ignores case and `//` starts a comment. An empty file allows no entries.
+
+- `allowedvotes.cfg` limits text votes to the listed commands. Without the file, the commands are `restart`, `nextmap`, `map`, `g_gametype`, `fraglimit`, `timelimit`, `kick`, and `clientkick`. You can also enable `gamemap` by listing it explicitly. Unknown commands are ignored.
+- `allowedmaps.cfg` limits map names for `map`, `gamemap`, and `nextmap`. Without it, any valid map name is accepted. Use names such as `dm/mohdm1` without `maps/` or `.bsp`. Players can use `allowedmaps` and `allowedmaps 2` to browse the list.
+
+For example, to allow only map changes and time limits through text votes, put the following in `allowedvotes.cfg`.
+
+```text
+map
+timelimit
+```
+
+To limit those map changes to two maps, put the following in `allowedmaps.cfg`.
+
+```text
+dm/mohdm1
+dm/mohdm2
+```
+
+Players can then use `callvote map dm/mohdm2`, `vote yes`, and `vote no`. Numbered Spearhead and Breakthrough menu options remain independent. Configure those separately in `callvote.cfg`.
+
 ### `g_door_reopen_blocked`
 
 Automatically reopens the door from the opposite side when blocked. Defaults to `1`.
@@ -133,6 +162,50 @@ The password so players using the same password can execute commands remotely. B
 
 Sets how long each round takes, in minutes. Defaults to `0`.
 
+### `sv_adminFile`
+
+Scoped accounts let operators delegate specific commands without sharing `rconpassword`. The default file is `admins.cfg` under `fs_homeconfigpath/<current game directory>/`. Use a filename without directory components. The server reads this file as data on startup. A missing, empty or malformed file disables login.
+
+Run these commands in the **server console**. Replace the placeholders and use a unique password. Never put the add command in a startup script, launch arguments or userinfo.
+
+```text
+sv_admin_add moderator <password> 38
+sv_admin_list
+sv_admin_reload
+sv_admin_del moderator
+```
+
+The example grants map change, restart and kick. Add and delete rewrite the account file and revoke active sessions. Reload after editing the file or changing `sv_adminFile`. To rotate a password or change rights from the console, delete and recreate the account. The file accepts up to 64 distinct case-insensitive logins of 1–31 letters, digits, underscores, dots or hyphens. Each line uses this format.
+
+```text
+login=<name> hash=pbkdf2_sha256:<iterations>:<salt_hex>:<digest_hex> access=<mask>
+```
+
+Use a 16-byte salt, a 32-byte digest and 100,000–1,000,000 iterations. The add command generates a random salt and uses 600,000 iterations. Use passwords up to 128 bytes and quote arguments containing spaces. Keep the file private.
+
+In the **game console**, use `ad_login <login> <password>`, wait for the login confirmation, then issue commands. Use `ad_logout` to end the session. Disconnecting also clears it. The server accepts five login attempts per IP per minute across reconnects. Stock network traffic has no transport encryption. Use a trusted network or VPN and avoid reusing passwords. Older clients may keep their own console history.
+
+Combine the [Reborn permission bits](https://www.mohreborn.com/features/server-admin/accounts-and-permissions/) by adding the desired values once each. The maximum mask is `16383`. Bits 64 and 1024 are reserved. Only grant 4096 to trusted operators because it permits arbitrary server console commands.
+
+| Value | Commands |
+|---|---|
+| 1 | `ad_protname <name> [owner login]`, `ad_unprotname <name>`, `ad_listprotnames` |
+| 2 | `ad_map <map>` |
+| 4 | `ad_restart` |
+| 8 | `ad_gametype <1–6>` on the next map |
+| 16 | `ad_fraglimit <number>`, `ad_timelimit <number>` |
+| 32 | `ad_kick <name>`, `ad_clientkick <slot>`, or `ad_kickr` and `ad_clientkickr` with a reason |
+| 128 | `ad_banip <address>`, `ad_banid <slot>`, `ad_banipr` and `ad_banidr` with a reason, `ad_banname <name>` |
+| 256 | `ad_unbanip <address>`, `ad_unbanname <name>` |
+| 128 or 256 | `ad_listips`, `ad_listnames` |
+| 512 | `ad_chatfilteradd <text>`, `ad_chatfilterremove <text>`, `ad_listchatfilter`, `ad_dischat <slot>` to toggle chat |
+| 2048 | `ad_listadmins` lists signed-in accounts |
+| 4096 | `ad_rcon <command>` queues one server console command |
+
+Lists accept an optional page number starting at 1. IP bans use the server's existing ban file. Name rules and chat filters last until the server stops. Muting lasts until toggled or disconnected. Protected names belong to an account, defaulting to the caller. Join with another name, log in, then switch to the reserved name. This keeps passwords out of userinfo.
+
+Game scripts can read `local.player.adminrights` for the mask and call `local.player isadmin` for login status. Both return zero for ordinary players.
+
 ### `sv_dmspeedmult`
 
 The speed multiplier in multiplayer. Defaults to `1.1`
@@ -173,6 +246,23 @@ The name that appears on the server browser. Defaults to `Nameless OpenMoHAA Bat
 ### `sv_keywords`
 
 Keywords, only relevant for server browsing software that handle this value. Not useful for the game client. By default, no keyword is set.
+
+### `sv_kickping`
+
+In-game ping limit in milliseconds. The default `0` disables automatic kicks, as does any
+negative value. For example, `set sv_kickping 200` kicks a remote player whose average
+ping stays above 200 ms for the required number of samples. A ping at or below the limit
+or a lack of acknowledged snapshots clears the count. Bots, loopback and LAN clients are exempt.
+
+### `sv_kickping_grace`
+
+Seconds to wait after a player becomes active on each map before taking the first sample.
+Defaults to `15`. Set to `0` for immediate sampling. Negative values count as zero.
+
+### `sv_kickping_samples`
+
+Consecutive high-ping samples required for a kick. Defaults to `10`, with a minimum of `1`.
+The server takes at most one sample per second, independently of `sv_fps`.
 
 ### `sv_maplist`
 

@@ -747,6 +747,14 @@ ScriptMaster::ScriptMaster()
 {
 }
 
+void UpdateScriptEventCvar(scriptedEvType_t type)
+{
+    if (type == SE_KEYPRESS || type == SE_SERVERCOMMAND) {
+        const char *name = type == SE_KEYPRESS ? "sv_keypressevents" : "sv_servercmdevents";
+        gi.cvar_set(name, scriptedEvents[type].IsRegistered() ? "1" : "0");
+    }
+}
+
 void ScriptMaster::Reset(qboolean samemap)
 {
     ScriptClass_allocator.FreeAll();
@@ -769,8 +777,11 @@ void ScriptMaster::Reset(qboolean samemap)
     if (!samemap) {
         // Labels refer to GameScripts released by CloseGameScript below.
         m_scriptCmds.clear();
-        for (int i = 0; i < SE_MAX; i++) {
-            scriptedEvents[i] = ScriptEvent();
+        for (int i = SE_DEFAULT + 1; i < SE_MAX; i++) {
+            const auto type = static_cast<scriptedEvType_t>(i);
+            if (reborn::UnregisterEvent(type, scriptedEvents) == reborn::UnregisterResult::Removed) {
+                UpdateScriptEventCvar(type);
+            }
         }
 
         CloseGameScript();

@@ -36,6 +36,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "specialfx.h"
 #include "actor.h"
 #include "weaputils.h"
+#include "anti_stwh.h"
 #include "player.h"
 #include "vehicleturret.h"
 #include "debuglines.h"
@@ -1524,6 +1525,11 @@ void Weapon::Shoot(Event *ev)
                     }
                 } else {
                     vSpread = (bulletspreadmax[mode] + bulletspread[mode]) * 0.5f;
+                }
+
+                // FakeBulletAttack has no weapon argument, so check here while we can identify turrets.
+                if (AntiSTWH::BlockShot(owner, this, pos)) {
+                    break;
                 }
 
                 FakeBulletAttack(

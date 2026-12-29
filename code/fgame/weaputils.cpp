@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "g_phys.h"
 #include "g_spawn.h"
 #include "weaputils.h"
+#include "anti_stwh.h"
 #include "specialfx.h"
 #include "sentient.h"
 #include "actor.h"
@@ -2206,6 +2207,11 @@ float BulletAttack(
     float    throughThingFrac;
     float    oldfrac;
     int      bulletbits;
+
+    // Check once per shot, before pellet traces, damage or tracer messages.
+    if (AntiSTWH::BlockShot(owner, weap, start)) {
+        return 0.0f;
+    }
 
     lastSurfaceFlags = 0;
     iNumHit          = 0;
