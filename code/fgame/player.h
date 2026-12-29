@@ -38,6 +38,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "vehicle.h"
 #include "dm_manager.h"
 #include "scriptdelegate.h"
+#include "chatfilter.h"
 
 extern Event EV_Player_EndLevel;
 extern Event EV_Player_GiveCheat;
@@ -368,6 +369,7 @@ public:
     ScriptThreadLabel m_killedLabel;
     bool              m_bConnected;
     str               m_lastcommand;
+    PlayerChatState   m_chat;
 
     VoteUpload *voteUpload;
 

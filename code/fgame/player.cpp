@@ -9819,6 +9819,7 @@ void Player::Disconnect(void)
 
     scriptDelegate_disconnecting.Trigger(this, *ev);
     scriptedEvents[SE_DISCONNECTED].Trigger(ev);
+    m_chat = {};
 
     //     if (g_gametype->integer != GT_SINGLE_PLAYER) {
     //         dmManager.RemovePlayer(this);
@@ -10791,7 +10792,7 @@ void Player::EventDMMessage(Event *ev)
             return;
         }
 
-        if (!g_instamsg_allowed->integer) {
+        if (!m_chat.CanTaunt(g_instamsg_allowed->integer != 0)) {
             // Added in OPM
             return;
         }
@@ -10870,6 +10871,10 @@ void Player::EventDMMessage(Event *ev)
                 errorString.c_str(),
                 reasonString.c_str()
             );
+            return;
+        }
+
+        if (m_chat.m_bChatMuted) {
             return;
         }
 
@@ -11002,6 +11007,10 @@ void Player::EventDMMessage(Event *ev)
             || (strstr(client->pers.netname, "/*") && strstr(client->pers.netname, "*/"))) {
             return;
         }
+    }
+
+    if (!bInstaMessage && !G_AllowChat(*this, pStartMessage)) {
+        return;
     }
 
     if (iMode == 0) {
@@ -12341,6 +12350,7 @@ void Player::AddDeaths(int num)
 
 void Player::ResetClient()
 {
+    m_chat                     = {};
     client->pers.teamnum       = GetTeam();
     client->pers.dm_primary[0] = 0;
 
