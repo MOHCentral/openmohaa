@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "Tow_Entities.h"
 #include "player.h"
 #include "scriptthread.h"
+#include "scriptexception.h"
 
 TOWObjectiveMan g_TOWObjectiveMan;
 
@@ -34,6 +35,8 @@ TOWObjectiveMan::TOWObjectiveMan()
 void TOWObjectiveMan::Reset()
 {
     m_towObjectives.ClearObjectList();
+    m_currentObjectives.Clear(false);
+    m_currentObjectives.Clear(true);
     m_iNumAxisObjectives   = 0;
     m_iNumAlliesObjectives = 0;
 }
@@ -54,6 +57,71 @@ void TOWObjectiveMan::AddObjective(TOWObjective *objective)
     }
 
     m_towObjectives.AddObject(objective);
+}
+
+void TOWObjectiveMan::RemoveObjective(TOWObjective *objective)
+{
+    if (m_currentObjectives.ClearIfSelected(false, SafePtr<TOWObjective>(objective))) {
+        level.m_vAxisObjectiveLocation = vec_zero;
+    }
+    if (m_currentObjectives.ClearIfSelected(true, SafePtr<TOWObjective>(objective))) {
+        level.m_vAlliedObjectiveLocation = vec_zero;
+    }
+
+    while (m_towObjectives.ObjectInList(objective)) {
+        m_towObjectives.RemoveObject(objective);
+        switch (objective->GetController()) {
+        case CONTROLLER_ALLIES:
+            if (m_iNumAlliesObjectives) {
+                m_iNumAlliesObjectives--;
+            }
+            break;
+        case CONTROLLER_AXIS:
+            if (m_iNumAxisObjectives) {
+                m_iNumAxisObjectives--;
+            }
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+void TOWObjectiveMan::SetCurrentObjective(TOWObjective *objective, int team)
+{
+    if (!objective) {
+        return;
+    }
+
+    if (team == TEAM_ALLIES) {
+        m_currentObjectives.Select(true, SafePtr<TOWObjective>(objective));
+        level.m_vAlliedObjectiveLocation = objective->GetOrigin();
+    } else if (team == TEAM_AXIS) {
+        m_currentObjectives.Select(false, SafePtr<TOWObjective>(objective));
+        level.m_vAxisObjectiveLocation = objective->GetOrigin();
+    }
+}
+
+void TOWObjectiveMan::ClearCurrentObjective(int team)
+{
+    if (team == TEAM_ALLIES || team == TEAM_NONE) {
+        m_currentObjectives.Clear(true);
+    }
+    if (team == TEAM_AXIS || team == TEAM_NONE) {
+        m_currentObjectives.Clear(false);
+    }
+}
+
+bool TOWObjectiveMan::GetCurrentObjectiveLocation(int team, Vector& location) const
+{
+    if (team == TEAM_ALLIES) {
+        return m_currentObjectives.GetPosition(true, location);
+    }
+    if (team == TEAM_AXIS) {
+        return m_currentObjectives.GetPosition(false, location);
+    }
+
+    return false;
 }
 
 void TOWObjectiveMan::TakeOverObjective(eController controller, eController controllingTeam)
@@ -242,6 +310,11 @@ TOWObjective::TOWObjective()
     PostEvent(EV_Initialize, 0.001f);
 }
 
+TOWObjective::~TOWObjective()
+{
+    g_TOWObjectiveMan.RemoveObjective(this);
+}
+
 void TOWObjective::SetController(Event *ev)
 {
     m_eController = static_cast<eController>(ev->GetInteger(1));
@@ -329,15 +402,18 @@ void TOWObjective::OnInitialize(Event *ev)
 void TOWObjective::SetCurrent(Event *ev)
 {
     eController controller = static_cast<eController>(ev->GetInteger(1));
+    // A scripted objective can be selected before TurnOn publishes its location.
     switch (controller) {
     case CONTROLLER_ALLIES:
         ScriptThread::SetCurrentObjective(GetObjectiveIndex(), TEAM_ALLIES);
+        g_TOWObjectiveMan.SetCurrentObjective(this, TEAM_ALLIES);
         break;
     case CONTROLLER_AXIS:
         ScriptThread::SetCurrentObjective(GetObjectiveIndex(), TEAM_AXIS);
+        g_TOWObjectiveMan.SetCurrentObjective(this, TEAM_AXIS);
         break;
     default:
-        SetCurrent(ev);
+        ScriptError("SetCurrent team must be 0 (Axis) or 1 (Allies)");
         break;
     }
 }

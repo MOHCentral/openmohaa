@@ -328,9 +328,21 @@ UIFAKKServerList::UIFAKKServerList()
     m_bHasList        = false;
     m_bGettingList[0] = false;
     m_bGettingList[1] = false;
+    m_bDoneUpdating[0] = false;
+    m_bDoneUpdating[1] = false;
     m_bUpdatingList   = false;
     m_bLANListing     = false;
+    m_NeedAdditionalLANSearch = false;
+    m_iTotalNumPlayers = 0;
     m_iLastSortColumn = 2;
+}
+
+UIFAKKServerList::~UIFAKKServerList()
+{
+    for (GServerList& list : m_serverList) {
+        ServerListFree(list);
+        list = NULL;
+    }
 }
 
 void UIFAKKServerList::SelectServer(Event *ev) {}
@@ -376,6 +388,7 @@ void UIFAKKServerList::ConnectServer(Event *ev)
         Com_sprintf(cmdString, sizeof(cmdString), "connect %s\n", pItem->getListItemString(1).c_str());
         Cbuf_AddText(cmdString);
         ServerListHalt(m_serverList[0]);
+        ServerListHalt(m_serverList[1]);
     }
 }
 
@@ -521,7 +534,7 @@ void UIFAKKServerList::RefreshServerList(Event *ev)
     }
 
     m_bDoneUpdating[0] = false;
-    m_bDoneUpdating[1] = false;
+    m_bDoneUpdating[1] = m_serverList[1] == NULL;
 
     Cvar_Set("dm_playercount", "0");
     {
@@ -588,10 +601,12 @@ void UIFAKKServerList::RefreshLANServerList(Event *ev)
     }
 
     if (m_serverList[0]) {
+        ServerListHalt(m_serverList[0]);
         ServerListClear(m_serverList[0]);
     }
 
     if (m_serverList[1]) {
+        ServerListHalt(m_serverList[1]);
         ServerListClear(m_serverList[1]);
     }
 
@@ -600,7 +615,7 @@ void UIFAKKServerList::RefreshLANServerList(Event *ev)
     }
 
     m_bDoneUpdating[0]        = false;
-    m_bDoneUpdating[1]        = false;
+    m_bDoneUpdating[1]        = m_serverList[1] == NULL;
     m_NeedAdditionalLANSearch = true;
 
     Cvar_Set("dm_playercount", "0");
@@ -716,6 +731,7 @@ void UIFAKKServerList::NewServerList(void)
             (void *)&m_ServerListInst[0]
         );
 
+        m_serverList[1] = NULL;
         if (!dm_omit_spearhead->integer) {
             // Since mohtt is compatible with mohta
             // Search for both type of servers
