@@ -108,6 +108,7 @@ typedef struct {
 	float			frameTime;
 	struct cmodel_s	*models[MAX_MODELS];
 	char			*configstrings[MAX_CONFIGSTRINGS];
+	qboolean		soundOverflowWarned;
 	svEntity_t		svEntities[MAX_GENTITIES];
 
 	int				farplane;
