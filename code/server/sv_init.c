@@ -27,43 +27,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../gamespy/sv_gamespy.h"
 
 static char last_mapname[ MAX_QPATH ];
-static int g_iSvsTimeFixupCount;
-static int *g_piSvsTimeFixups[ 2048 ];
-
-/*
-===============
-SV_ClearSvsTimeFixups
-===============
-*/
-void SV_ClearSvsTimeFixups( void )
-{
-	g_iSvsTimeFixupCount = 0;
-}
-
-/*
-===============
-SV_FinishSvsTimeFixups
-===============
-*/
-void SV_FinishSvsTimeFixups( void )
-{
-	int i;
-	for( i = 0; i < g_iSvsTimeFixupCount; i++ )
-	{
-		*g_piSvsTimeFixups[ i ] = svs.time;
-	}
-	SV_ClearSvsTimeFixups();
-}
-
-/*
-===============
-SV_AddSvsTimeFixup
-===============
-*/
-void SV_AddSvsTimeFixup( int *piTime )
-{
-	g_piSvsTimeFixups[ g_iSvsTimeFixupCount++ ] = piTime;
-}
 
 void SV_SendConfigstring( client_t *client, int index );
 
