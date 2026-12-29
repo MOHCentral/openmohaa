@@ -312,6 +312,8 @@ cvar_t *g_instamsg_minDelay;
 cvar_t *g_textmsg_allowed;
 // Minimum delay, in milliseconds, between messages
 cvar_t *g_textmsg_minDelay;
+cvar_t *g_chatFilterFile;
+cvar_t *g_badchatlimit;
 
 // Whether or not to prevent teams from being unbalanced
 cvar_t *g_teambalance;
@@ -717,6 +719,8 @@ void CVAR_Init(void)
     g_instamsg_minDelay = gi.Cvar_Get("g_instamsg_minDelay", "1000", 0);
     g_textmsg_allowed   = gi.Cvar_Get("g_textmsg_allowed", "1", 0);
     g_textmsg_minDelay  = gi.Cvar_Get("g_textmsg_minDelay", "1000", 0);
+    g_chatFilterFile    = gi.Cvar_Get("g_chatFilterFile", "chatfilter.cfg", CVAR_PROTECTED);
+    g_badchatlimit      = gi.Cvar_Get("g_badchatlimit", "3", 0);
 
     g_bot_initial_spawn_delay = gi.Cvar_Get("g_bot_initial_spawn_delay", "", 0);
 

@@ -115,6 +115,7 @@ void G_InitConsoleCommands(void)
     gi.AddCommand("primarydmweapon", NULL);
     gi.AddCommand("secondarydmweapon", NULL);
     gi.AddCommand("dmmessage", NULL);
+    G_InitChatFilter();
 
     for (cmds = G_ConsoleCmds; cmds->command != NULL; cmds++) {
         gi.AddCommand(cmds->command, NULL);
@@ -143,6 +144,11 @@ qboolean G_ConsoleCommand(void)
                     }
                 }
             }
+            return qtrue;
+        }
+
+        // These commands must never enter the shared client command table.
+        if (G_ChatFilterCommand(cmd)) {
             return qtrue;
         }
 
@@ -324,9 +330,8 @@ void G_Say(gentity_t *ent, qboolean team, qboolean arg0)
         return;
     }
 
-    if (!ent->entity) {
-        // just in case we're not joined yet.
-        team = false;
+    if (!ent || !ent->entity) {
+        return;
     }
 
     if (!DM_FLAG(DF_MODELTEAMS | DF_SKINTEAMS)) {
@@ -335,6 +340,9 @@ void G_Say(gentity_t *ent, qboolean team, qboolean arg0)
 
     const char *command = arg0 ? gi.Argv(0) : nullptr;
     const char *args = gi.Args();
+    if (!G_AllowChat(*static_cast<Player *>(ent->entity), args)) {
+        return;
+    }
     G_FormatChatText(text, sizeof(text), ent->client->pers.netname,
                      args, command, team, arg0);
 
