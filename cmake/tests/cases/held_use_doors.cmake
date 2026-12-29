@@ -1,0 +1,5 @@
+add_executable(test_held_use_doors ${CMAKE_SOURCE_DIR}/tests/test_held_use_doors.cpp)
+target_compile_features(test_held_use_doors PRIVATE cxx_std_17)
+target_include_directories(test_held_use_doors PRIVATE ${SOURCE_DIR})
+add_test(NAME test_held_use_doors COMMAND test_held_use_doors)
+set_tests_properties(test_held_use_doors PROPERTIES TIMEOUT 15)

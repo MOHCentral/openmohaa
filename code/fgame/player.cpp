@@ -3514,6 +3514,10 @@ void Player::DoUse(Event *ev)
             Event *event = new Event(EV_Use);
             event->AddListener(this);
 
+            if ((buttons & BUTTON_USE) && hit->entity->IsSubclassOfDoor()) {
+                m_heldDoorUse.DoorUsed();
+            }
+
             hit->entity->ProcessEvent(event);
 
             if (m_pVehicle || m_pTurret) {
@@ -3535,6 +3539,10 @@ void Player::DoUse(Event *ev)
             Event *event = new Event(EV_Use);
             event->AddListener(this);
 
+            if ((buttons & BUTTON_USE) && hit->entity->IsSubclassOfDoor()) {
+                m_heldDoorUse.DoorUsed();
+            }
+
             hit->entity->ProcessEvent(event);
         }
     }
@@ -3549,6 +3557,34 @@ void Player::DoUse(Event *ev)
         } else {
             m_pVehicle->flags &= ~FL_GODMODE;
         }
+    }
+}
+
+void Player::TryHeldDoorUse()
+{
+    if (IsDead() || (g_gametype->integer != GT_SINGLE_PLAYER && IsSpectator())
+        || (edict->r.svFlags & SVF_NOCLIENT) || m_pVehicle || m_pTurret) {
+        return;
+    }
+
+    if (g_protocol >= protocol_e::PROTOCOL_MOHTA_MIN
+        && (buttons & (BUTTON_ATTACKLEFT | BUTTON_ATTACKRIGHT))) {
+        return;
+    }
+
+    int touch[MAX_GENTITIES];
+    const int num = getUseableEntities(touch, MAX_GENTITIES, true);
+    for (int i = 0; i < num; i++) {
+        gentity_t *hit = &g_entities[touch[i]];
+        if (!hit->inuse || !hit->entity || !hit->entity->IsSubclassOfDoor()) {
+            continue;
+        }
+
+        m_heldDoorUse.DoorUsed();
+        Event *event = new Event(EV_Use);
+        event->AddListener(this);
+        hit->entity->ProcessEvent(event);
+        return;
     }
 }
 
@@ -4513,6 +4549,7 @@ void Player::ClientThink(void)
     }
     server_new_buttons |= current_ucmd->buttons & ~buttons;
     buttons = current_ucmd->buttons;
+    m_heldDoorUse.ButtonChanged((buttons & BUTTON_USE) != 0);
 
     if (camera) {
         // Fixed in OPM
@@ -4542,6 +4579,13 @@ void Player::ClientThink(void)
 
         if (new_buttons & BUTTON_USE) {
             DoUse(NULL);
+        }
+        if ((buttons & BUTTON_USE) && m_heldDoorUse.ShouldTry(
+                atoi(Info_ValueForKey(client->pers.userinfo, "cl_holdusedoors")) != 0,
+                (buttons & BUTTON_USE) != 0,
+                (new_buttons & BUTTON_USE) != 0
+            )) {
+            TryHeldDoorUse();
         }
 
         moveresult = MOVERESULT_NONE;
