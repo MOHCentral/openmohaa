@@ -35,6 +35,12 @@ main local.action local.site local.value:
         level.bomb_set_time = int local.value
         end
     }
+    if (local.action == "fuse")
+    {
+        level.bomb_tick_time = int local.value
+        println "teamwork test: fuse " level.bomb_tick_time
+        end
+    }
 
     local.live = (local.bomb.live == 1)
     local.alive = (isalive self)
@@ -83,6 +89,10 @@ def expect_goal(server, bot, role, site, timeout=10):
 def exercise_defense(server, planter, defenders):
     for bot in defenders:
         server.bot_command(bot, "freezecontrols 1")
+    # Allow for the longer spawn routes and two successive approaches. Leave
+    # the stock Use duration and the timed single-defender scenario unchanged.
+    fixture(server, planter, "fuse", value=90)
+    server.expect("teamwork test: fuse 90")
     server.send("g_bot_objective_teamwork 1")
     server.send("g_bot_objectives 1")
     site = server.expect(fr"bot objective: {planter.name} plant (\w+) ", 10)[1]
@@ -94,7 +104,7 @@ def exercise_defense(server, planter, defenders):
     for bot in defenders:
         server.bot_command(bot, "freezecontrols 0")
     server.expect("objective test: planter clear of site", 12)
-    start = server.expect(fr"bot objective: (bot\d+) use {site}\b", 40)
+    start = server.expect(fr"bot objective: (bot\d+) use {site}\b", 55)
     handler = next(bot for bot in defenders if bot.name == start[1])
     guard = next(bot for bot in defenders if bot != handler)
     if f"bot objective: {guard.name} guard {site} " not in server.output():
