@@ -58,6 +58,7 @@ BotMovement::~BotMovement()
 void BotMovement::SetControlledEntity(Player *newEntity)
 {
     controlledEntity = newEntity;
+    m_bAutoCrouched  = false;
     m_pLadder        = nullptr;
     m_pFailedLadder  = nullptr;
 }
@@ -67,8 +68,12 @@ void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
     Vector vWishDir;
     Vector vDelta;
 
+    const bool wasCrouchPressed = botcmd.upmove < 0;
     botcmd.forwardmove = 0;
     botcmd.rightmove   = 0;
+    if (wasCrouchPressed) {
+        botcmd.upmove = 0;
+    }
 
     CheckAttractiveNodes();
 
@@ -90,6 +95,7 @@ void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
     }
 
     if (!IsMoving() || !m_pPath) {
+        CheckCrouch(botcmd, wasCrouchPressed);
         return;
     }
 
@@ -265,6 +271,10 @@ void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
     botcmd.rightmove   = (signed char)Q_clamp(y, -127, 127);
     botcmd.upmove      = 0;
 
+    if (CheckCrouch(botcmd, wasCrouchPressed)) {
+        m_bJump = false;
+        return;
+    }
     CheckJump(botcmd);
 
     if (!m_bJump) {
@@ -382,6 +392,62 @@ void BotMovement::CheckEndPos(Entity *entity)
     if (trace.fraction < 0.95f) {
         m_vTargetPos = trace.endpos;
     }
+}
+
+bool BotMovement::CheckCrouch(usercmd_t& botcmd, bool wasCrouchPressed)
+{
+    static cvar_t *enabled = gi.Cvar_Get("g_bot_crouch", "0", 0);
+    if ((!enabled->integer && !m_bAutoCrouched) || botcmd.upmove > 0) {
+        return false;
+    }
+
+    const playerState_t& ps = controlledEntity->client->ps;
+    const bool crouched = controlledEntity->maxs.z == CROUCH_MAXS_Z || controlledEntity->maxs.z == CROUCH_RUN_MAXS_Z;
+    if (!crouched) {
+        m_bAutoCrouched = false;
+    }
+    if (ps.pm_type != PM_NORMAL || (ps.pm_flags & (PMF_NO_MOVE | PMF_FROZEN))
+        || (!controlledEntity->groundentity && !ps.walking)) {
+        return false;
+    }
+
+    const Vector start = controlledEntity->origin;
+    const Vector mins(MINS_X, MINS_Y, MINS_Z);
+    const auto hullBlocked = [&](float height, const Vector& end) {
+        const Vector  maxs(MAXS_X, MAXS_Y, height);
+        const trace_t trace =
+            G_Trace(start, mins, maxs, end, controlledEntity, MASK_PLAYERSOLID, true, "BotMovement::CheckCrouch");
+        return trace.startsolid || trace.allsolid || trace.fraction < 1.0f;
+    };
+
+    // A bot can stop or face away while its standing hull still intersects the ceiling.
+    if (crouched && hullBlocked(MAXS_Z, start)) {
+        return true;
+    }
+    if (botcmd.buttons & BUTTON_USE) {
+        return false;
+    }
+
+    bool needsCrouch = false;
+    if (enabled->integer && (botcmd.forwardmove || botcmd.rightmove)) {
+        const Vector yaw(0, controlledEntity->GetViewAngles().y, 0);
+        Vector       forward, right;
+        yaw.AngleVectors(&forward, &right);
+        Vector direction = forward * botcmd.forwardmove + right * botcmd.rightmove;
+        direction.normalize();
+
+        constexpr float lookAhead = 48.0f;
+        const Vector    end       = start + direction * lookAhead;
+        needsCrouch               = hullBlocked(MAXS_Z, end) && !hullBlocked(CROUCH_MAXS_Z, end);
+    }
+
+    // The stock player states toggle crouch on a new press.
+    const bool changeStance = needsCrouch != crouched && (needsCrouch || m_bAutoCrouched);
+    if (changeStance && !wasCrouchPressed) {
+        botcmd.upmove   = -127;
+        m_bAutoCrouched = true;
+    }
+    return needsCrouch || changeStance;
 }
 
 void BotMovement::CheckJump(usercmd_t& botcmd)
