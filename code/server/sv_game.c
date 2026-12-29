@@ -1587,15 +1587,21 @@ Called every time a map changes
 ===============
 */
 void SV_ShutdownGameProgs( void ) {
+	const void *gameShutdown;
+
 	if( !ge ) {
 		return;
 	}
 
+	// dlclose leaves module statics resident on some loaders, including musl.
+	// Preserve their TAG_GAME-owned storage when that module is still mapped.
+	gameShutdown = (const void *)ge->Shutdown;
 	ge->Shutdown();
 	Sys_UnloadGame();
 
-	// Free all memory allocated by the game module
-	Z_FreeTags(TAG_GAME);
+	if( !Sys_DllAddressIsLoaded( gameShutdown ) ) {
+		Z_FreeTags(TAG_GAME);
+	}
 
 	ge = NULL;
 }
