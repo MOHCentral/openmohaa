@@ -917,6 +917,8 @@ static void SV_CalcPings( void ) {
 		// let the game dll know about the ping
 		ps = SV_GameClientNum( i );
 		ps->ping = cl->ping;
+
+		SV_CheckPingKick( cl, count );
 	}
 }
 

@@ -673,6 +673,7 @@ void SV_FreeClient(client_t *client)
 
 	SV_AdminReset(client);
 	SV_Netchan_FreeQueue(client);
+	SV_ResetPingKick( client );
 	SV_CloseDownload(client);
 }
 
@@ -860,6 +861,7 @@ void SV_ClientEnterWorld( client_t *client, usercmd_t *cmd ) {
 
 	Com_DPrintf( "Going from CS_PRIMED to CS_ACTIVE for %s\n", client->name );
 	client->state = CS_ACTIVE;
+	SV_ResetPingKick( client );
 
 	// resend all configstrings using the cs commands since these are
 	// no longer sent when the client is CS_PRIMED

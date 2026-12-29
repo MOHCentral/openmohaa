@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../fgame/g_public.h"
 #include "sv_ban_wildcard.h"
 #include "sv_namefilter.h"
+#include "sv_pingkick.h"
 #ifndef DEDICATED
 #  include "../client/snd_local.h"
 #endif
@@ -207,6 +208,7 @@ typedef struct client_s {
 	int				timeoutCount;		// must timeout a few frames in a row so debugging doesn't break
 	clientSnapshot_t	frames[PACKET_BACKUP];	// updates can be delta'd from here
 	int				ping;
+	pingKickState_t	pingKick;
 	int				rate;				// bytes / second
 	int				snapshotMsec;		// requests a snapshot every snapshotMsec unless rate choked
 	int				pureAuthentic;
