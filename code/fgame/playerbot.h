@@ -201,6 +201,7 @@ private:
         Vector             destination{0, 0, 0};
         int                nextSearch      = 0;
         int                waitForAimUntil = 0;
+        int                readyAt         = 0;
         int                holdUntil       = 0;
         bool               requestedPath   = false;
         bool               wantsUse        = false;
