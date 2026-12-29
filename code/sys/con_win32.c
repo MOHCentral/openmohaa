@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "sys_local.h"
 #include "../qcommon/admin_credentials.h"
 #include "windows.h"
+#include <stdio.h>
 
 #define QCONSOLE_HISTORY 32
 
@@ -49,6 +50,14 @@ static int qconsole_cursor;
 
 static HANDLE qconsole_hout;
 static HANDLE qconsole_hin;
+static qboolean qconsole_hin_is_console = qfalse;
+static qboolean qconsole_hout_is_console = qfalse;
+static qboolean qconsole_orig_cursorinfo_valid = qfalse;
+static qboolean qconsole_stdin_pipe = qfalse;
+static qboolean qconsole_stdin_disk = qfalse;
+static qboolean qconsole_pipe_discard = qfalse;
+static char qconsole_pipe_buf[ MAX_EDIT_LINE * 4 ];
+static int qconsole_pipe_len = 0;
 
 /*
 ==================
@@ -194,7 +203,11 @@ static void CON_Show( void )
 	CHAR_INFO line[ MAX_EDIT_LINE ];
 	WORD attrib;
 
-	GetConsoleScreenBufferInfo( qconsole_hout, &binfo );
+	if( !qconsole_hout_is_console )
+		return;
+
+	if( !GetConsoleScreenBufferInfo( qconsole_hout, &binfo ) )
+		return;
 
 	// if we're in the middle of printf, don't bother writing the buffer
 	if( !qconsole_drawinput )
@@ -256,6 +269,9 @@ static void CON_Hide( void )
 {
 	int realLen;
 
+	if( !qconsole_hout_is_console )
+		return;
+
 	realLen = qconsole_linelen;
 
 	// remove input line from console output buffer
@@ -273,12 +289,17 @@ CON_Shutdown
 */
 void CON_Shutdown( void )
 {
-	CON_Hide( );
-	SetConsoleMode( qconsole_hin, qconsole_orig_mode );
-	SetConsoleCursorInfo( qconsole_hout, &qconsole_orig_cursorinfo );
-	SetConsoleTextAttribute( qconsole_hout, qconsole_attrib );
-	CloseHandle( qconsole_hout );
-	CloseHandle( qconsole_hin );
+	if( qconsole_hout_is_console )
+	{
+		CON_Hide( );
+		if( qconsole_orig_cursorinfo_valid )
+			SetConsoleCursorInfo( qconsole_hout, &qconsole_orig_cursorinfo );
+		SetConsoleTextAttribute( qconsole_hout, qconsole_attrib );
+	}
+	if( qconsole_hin_is_console )
+	{
+		SetConsoleMode( qconsole_hin, qconsole_orig_mode );
+	}
 }
 
 /*
@@ -289,39 +310,190 @@ CON_Init
 void CON_Init( void )
 {
 	CONSOLE_SCREEN_BUFFER_INFO info;
+	DWORD outMode;
 	int i;
 
-	// handle Ctrl-C or other console termination
-	SetConsoleCtrlHandler( CON_CtrlHandler, TRUE );
-
-	qconsole_hin = GetStdHandle( STD_INPUT_HANDLE );
-	if( qconsole_hin == INVALID_HANDLE_VALUE )
-		return;
-
-	qconsole_hout = GetStdHandle( STD_OUTPUT_HANDLE );
-	if( qconsole_hout == INVALID_HANDLE_VALUE )
-		return;
-
-	GetConsoleMode( qconsole_hin, &qconsole_orig_mode );
-
-	// allow mouse wheel scrolling
-	SetConsoleMode( qconsole_hin,
-		qconsole_orig_mode & ~ENABLE_MOUSE_INPUT );
-
-	FlushConsoleInputBuffer( qconsole_hin ); 
-
-	GetConsoleScreenBufferInfo( qconsole_hout, &info );
-	qconsole_attrib = info.wAttributes;
-	qconsole_backgroundAttrib = qconsole_attrib & (BACKGROUND_BLUE|BACKGROUND_GREEN|BACKGROUND_RED|BACKGROUND_INTENSITY);
-
-	SetConsoleTitle(CLIENT_WINDOW_TITLE " Dedicated Server Console");
+	qconsole_hin_is_console = qfalse;
+	qconsole_hout_is_console = qfalse;
+	qconsole_orig_cursorinfo_valid = qfalse;
+	qconsole_stdin_pipe = qfalse;
+	qconsole_stdin_disk = qfalse;
+	qconsole_pipe_discard = qfalse;
+	qconsole_pipe_len = 0;
 
 	// initialize history
 	for( i = 0; i < QCONSOLE_HISTORY; i++ )
 		qconsole_history[ i ][ 0 ] = '\0';
 
-	// set text color to white
-	SetConsoleTextAttribute( qconsole_hout, CON_ColorCharToAttrib( COLOR_WHITE ) );
+	// handle Ctrl-C or other console termination
+	SetConsoleCtrlHandler( CON_CtrlHandler, TRUE );
+
+	qconsole_hin = GetStdHandle( STD_INPUT_HANDLE );
+	if( qconsole_hin != NULL && qconsole_hin != INVALID_HANDLE_VALUE )
+	{
+		if( GetConsoleMode( qconsole_hin, &qconsole_orig_mode ) )
+		{
+			qconsole_hin_is_console = qtrue;
+			// allow mouse wheel scrolling
+			SetConsoleMode( qconsole_hin,
+				qconsole_orig_mode & ~ENABLE_MOUSE_INPUT );
+			FlushConsoleInputBuffer( qconsole_hin );
+		}
+		else
+		{
+			DWORD fileType = GetFileType( qconsole_hin );
+			if( fileType == FILE_TYPE_PIPE )
+				qconsole_stdin_pipe = qtrue;
+			else if( fileType == FILE_TYPE_DISK )
+				qconsole_stdin_disk = qtrue;
+		}
+	}
+
+	qconsole_hout = GetStdHandle( STD_OUTPUT_HANDLE );
+	if( qconsole_hout != NULL && qconsole_hout != INVALID_HANDLE_VALUE )
+	{
+		if( GetConsoleMode( qconsole_hout, &outMode ) )
+		{
+			qconsole_hout_is_console = qtrue;
+			qconsole_orig_cursorinfo_valid = GetConsoleCursorInfo( qconsole_hout, &qconsole_orig_cursorinfo ) ? qtrue : qfalse;
+			if( GetConsoleScreenBufferInfo( qconsole_hout, &info ) )
+			{
+				qconsole_attrib = info.wAttributes;
+				qconsole_backgroundAttrib = qconsole_attrib & (BACKGROUND_BLUE|BACKGROUND_GREEN|BACKGROUND_RED|BACKGROUND_INTENSITY);
+			}
+			SetConsoleTitle(CLIENT_WINDOW_TITLE " Dedicated Server Console");
+			// set text color to white
+			SetConsoleTextAttribute( qconsole_hout, CON_ColorCharToAttrib( COLOR_WHITE ) );
+		}
+	}
+}
+
+/*
+==================
+CON_PipeInput
+==================
+*/
+static char *CON_PipeInput( void )
+{
+	int attemptedRead = 0;
+
+	for( ;; )
+	{
+		char *nl;
+		int lineLen;
+		int consume;
+
+		nl = (char *)memchr( qconsole_pipe_buf, '\n', (size_t)qconsole_pipe_len );
+		if( nl )
+		{
+			lineLen = (int)( nl - qconsole_pipe_buf );
+			consume = lineLen + 1;
+
+			if( qconsole_pipe_discard )
+			{
+				qconsole_pipe_len -= consume;
+				if( qconsole_pipe_len > 0 )
+					memmove( qconsole_pipe_buf, qconsole_pipe_buf + consume, (size_t)qconsole_pipe_len );
+				qconsole_pipe_discard = qfalse;
+				continue;
+			}
+
+			while( lineLen > 0 && qconsole_pipe_buf[ lineLen - 1 ] == '\r' )
+				lineLen--;
+
+			if( lineLen == 0 || lineLen >= MAX_EDIT_LINE )
+			{
+				qconsole_pipe_len -= consume;
+				if( qconsole_pipe_len > 0 )
+					memmove( qconsole_pipe_buf, qconsole_pipe_buf + consume, (size_t)qconsole_pipe_len );
+				continue;
+			}
+
+			memcpy( qconsole_line, qconsole_pipe_buf, (size_t)lineLen );
+			qconsole_line[ lineLen ] = '\0';
+			qconsole_pipe_len -= consume;
+			if( qconsole_pipe_len > 0 )
+				memmove( qconsole_pipe_buf, qconsole_pipe_buf + consume, (size_t)qconsole_pipe_len );
+			return qconsole_line;
+		}
+
+		if( qconsole_pipe_len >= (int)sizeof( qconsole_pipe_buf ) - 1 )
+		{
+			qconsole_pipe_len = 0;
+			qconsole_pipe_discard = qtrue;
+		}
+
+		if( !attemptedRead )
+		{
+			attemptedRead = 1;
+			if( qconsole_stdin_pipe )
+			{
+				DWORD avail = 0;
+				if( !PeekNamedPipe( qconsole_hin, NULL, 0, NULL, &avail, NULL ) )
+				{
+					qconsole_stdin_pipe = qfalse;
+				}
+				else if( avail > 0 )
+				{
+					DWORD space = (DWORD)( sizeof( qconsole_pipe_buf ) - 1 - qconsole_pipe_len );
+					DWORD toRead = avail < space ? avail : space;
+					DWORD bytesRead = 0;
+					if( toRead > 0 && ReadFile( qconsole_hin, qconsole_pipe_buf + qconsole_pipe_len, toRead, &bytesRead, NULL ) && bytesRead > 0 )
+					{
+						DWORD i;
+						for( i = 0; i < bytesRead; i++ )
+						{
+							if( qconsole_pipe_buf[ qconsole_pipe_len + (int)i ] == '\0' )
+								qconsole_pipe_buf[ qconsole_pipe_len + (int)i ] = '\n';
+						}
+						qconsole_pipe_len += (int)bytesRead;
+						continue;
+					}
+					else if( bytesRead == 0 )
+					{
+						qconsole_stdin_pipe = qfalse;
+					}
+				}
+			}
+			else if( qconsole_stdin_disk )
+			{
+				DWORD space = (DWORD)( sizeof( qconsole_pipe_buf ) - 1 - qconsole_pipe_len );
+				DWORD bytesRead = 0;
+				if( space > 0 && ReadFile( qconsole_hin, qconsole_pipe_buf + qconsole_pipe_len, space, &bytesRead, NULL ) && bytesRead > 0 )
+				{
+					DWORD i;
+					for( i = 0; i < bytesRead; i++ )
+					{
+						if( qconsole_pipe_buf[ qconsole_pipe_len + (int)i ] == '\0' )
+							qconsole_pipe_buf[ qconsole_pipe_len + (int)i ] = '\n';
+					}
+					qconsole_pipe_len += (int)bytesRead;
+					continue;
+				}
+				else
+				{
+					qconsole_stdin_disk = qfalse;
+				}
+			}
+		}
+
+		if( !qconsole_stdin_pipe && !qconsole_stdin_disk && qconsole_pipe_len > 0 )
+		{
+			lineLen = qconsole_pipe_len;
+			while( lineLen > 0 && qconsole_pipe_buf[ lineLen - 1 ] == '\r' )
+				lineLen--;
+			qconsole_pipe_len = 0;
+			if( !qconsole_pipe_discard && lineLen > 0 && lineLen < MAX_EDIT_LINE )
+			{
+				memcpy( qconsole_line, qconsole_pipe_buf, (size_t)lineLen );
+				qconsole_line[ lineLen ] = '\0';
+				return qconsole_line;
+			}
+			qconsole_pipe_discard = qfalse;
+		}
+
+		return NULL;
+	}
 }
 
 /*
@@ -336,6 +508,9 @@ char *CON_Input( void )
 	WORD key = 0;
 	int i;
 	int newlinepos = -1;
+
+	if( !qconsole_hin_is_console )
+		return CON_PipeInput( );
 
 	if( !GetNumberOfConsoleInputEvents( qconsole_hin, &events ) )
 		return NULL;
@@ -512,14 +687,16 @@ void CON_WindowsColorPrint( const char *msg )
 			if( *msg == '\n' )
 			{
 				// Reset color and then add the newline
-				SetConsoleTextAttribute( qconsole_hout, CON_ColorCharToAttrib( COLOR_WHITE ) );
+				if( qconsole_hout_is_console )
+					SetConsoleTextAttribute( qconsole_hout, CON_ColorCharToAttrib( COLOR_WHITE ) );
 				fputs( "\n", stderr );
 				msg++;
 			}
 			else
 			{
 				// Set the color
-				SetConsoleTextAttribute( qconsole_hout, CON_ColorCharToAttrib( *( msg + 1 ) ) );
+				if( qconsole_hout_is_console )
+					SetConsoleTextAttribute( qconsole_hout, CON_ColorCharToAttrib( *( msg + 1 ) ) );
 				msg += 2;
 			}
 		}
@@ -539,6 +716,11 @@ void CON_WindowsColorPrint( const char *msg )
 	{
 		buffer[ length ] = '\0';
 		fputs( buffer, stderr );
+	}
+
+	if( !qconsole_hout_is_console )
+	{
+		fflush( stderr );
 	}
 }
 

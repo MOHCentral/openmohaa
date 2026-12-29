@@ -138,8 +138,20 @@ void Cmd_TokenizeString(const char *s)
 {
     raw = s;
     tokens.clear();
-    std::istringstream input(raw);
-    for (std::string word; input >> word;) tokens.push_back(word);
+    const char *p = raw.c_str();
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+        if (!*p) break;
+        std::string word;
+        if (*p == '"') {
+            ++p;
+            while (*p && *p != '"') word.push_back(*p++);
+            if (*p == '"') ++p;
+        } else {
+            while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') word.push_back(*p++);
+        }
+        tokens.push_back(word);
+    }
 }
 int Cmd_Argc() { return (int)tokens.size(); }
 char *Cmd_Cmd() { return raw.data(); }
@@ -494,6 +506,7 @@ static void RebornImportAndLogins()
 
     // Reject invalid logins on sv_admin_add.
     for (auto bad : {"bad;login", "bad//login", "bad/*login", "bad\\login", "bad\"login",
+                     "\" lead\"", "\"trail \"", "\"bad password=x\"",
                      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}) {
         ClearLog();
         Console((std::string("sv_admin_add ") + bad + " secret-reborn 38").c_str());
@@ -575,6 +588,81 @@ static void RebornImportAndLogins()
     CHECK(Client("ad_login =[M.A.W]=DoubleKill[CL] TesT3") && reply.find("Checking") != std::string::npos);
     SV_AdminFrame();
     CHECK(rights == 16383);
+
+    // Bare sv_admin_import converts Reborn admins.cfg in place (section header,
+    // INI comments, long comment, spaces in login, case-insensitive keys,
+    // quoted values, out-of-order keys, # and ; inside password).
+    ResetDirs();
+    WriteFile(homePath,
+        "\xEF\xBB\xBF"
+        "[Admins]\r\n"
+        "; Reborn header comment\r\n"
+        "# " + std::string(300, 'c') + "\r\n"
+        "login=->|ClanTag|<- MyName password=TesT4 rights=16383 // owner\r\n"
+        "Login==[M.A.W]=DoubleKill[CL] Password=My#Pass;5 Rights=16383\r\n"
+        "Rights=38 Password=\"QuotedPass6\" Login=\"[TaG] Player\"\r\n");
+    ClearLog();
+    Console("sv_admin_reload");
+    CHECK(serverLog.find("plaintext") != std::string::npos);
+    CHECK(serverLog.find("sv_admin_import admins.cfg") != std::string::npos);
+    ClearLog();
+    Console("sv_admin_import");
+    CHECK(serverLog.find("Imported 3 admin accounts") != std::string::npos);
+    CHECK(serverLog.find("Remove the plaintext file") == std::string::npos);
+    {
+        std::ifstream file(homePath);
+        std::string contents((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        CHECK(contents.find("TesT4") == std::string::npos);
+        CHECK(contents.find("My#Pass;5") == std::string::npos);
+        CHECK(contents.find("QuotedPass6") == std::string::npos);
+        CHECK(contents.find("login=->|ClanTag|<- MyName hash=pbkdf2_sha256:600000:") != std::string::npos);
+        CHECK(contents.find("login=[TaG] Player hash=pbkdf2_sha256:600000:") != std::string::npos);
+    }
+    now += 60000;
+    CHECK(Client("ad_login \"->|ClanTag|<- MyName\" TesT4") && reply.find("Checking") != std::string::npos);
+    SV_AdminFrame();
+    CHECK(rights == 16383);
+    Console("sv_admin_reload");
+    now += 60000;
+    CHECK(Client("ad_login =[M.A.W]=DoubleKill[CL] My#Pass;5") && reply.find("Checking") != std::string::npos);
+    SV_AdminFrame();
+    CHECK(rights == 16383);
+    Console("sv_admin_reload");
+    now += 60000;
+    CHECK(Client("ad_login \"[TaG] Player\" QuotedPass6") && reply.find("Checking") != std::string::npos);
+    SV_AdminFrame();
+    CHECK(rights == 38);
+
+    // Bare sv_admin_import falls back to fs_basepath admins.cfg.
+    ResetDirs();
+    WriteFile(basePath, "login=baseowner password=TesT7 rights=16383\r\n");
+    ClearLog();
+    Console("sv_admin_import");
+    CHECK(serverLog.find("Imported 1 admin account") != std::string::npos);
+    CHECK(serverLog.find("Remove the plaintext file") != std::string::npos);
+    CHECK(std::filesystem::exists(homePath));
+
+    // Bare sv_admin_import finds admin.ini when admins.ini is absent.
+    ResetDirs();
+    WriteFile("test_sv_admin_home/main/admin.ini", "login=altadmin password=TesT8 rights=32\n");
+    ClearLog();
+    Console("sv_admin_import");
+    CHECK(serverLog.find("admin.ini") != std::string::npos);
+    CHECK(serverLog.find("Imported 1 admin account") != std::string::npos);
+
+    // Bare sv_admin_import prefers admins.ini over admins.cfg.
+    ResetDirs();
+    WriteFile(legacyPath, "login=fromini password=TesT9 rights=16\n");
+    WriteFile(homePath, "login=fromcfg password=TesT10 rights=32\n");
+    ClearLog();
+    Console("sv_admin_import");
+    CHECK(serverLog.find("Run 'sv_admin_import admins.cfg' first.") != std::string::npos);
+    {
+        std::ifstream file(homePath);
+        std::string contents((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        CHECK(contents.find("fromcfg") != std::string::npos);
+        CHECK(contents.find("password=TesT10") != std::string::npos);
+    }
 }
 
 int main()
@@ -602,6 +690,13 @@ int main()
     CHECK(allServerLog.find("TesT1") == std::string::npos);
     CHECK(allServerLog.find("TesT2") == std::string::npos);
     CHECK(allServerLog.find("TesT3") == std::string::npos);
+    CHECK(allServerLog.find("TesT4") == std::string::npos);
+    CHECK(allServerLog.find("My#Pass;5") == std::string::npos);
+    CHECK(allServerLog.find("QuotedPass6") == std::string::npos);
+    CHECK(allServerLog.find("TesT7") == std::string::npos);
+    CHECK(allServerLog.find("TesT8") == std::string::npos);
+    CHECK(allServerLog.find("TesT9") == std::string::npos);
+    CHECK(allServerLog.find("TesT10") == std::string::npos);
     std::filesystem::remove_all(homeRoot);
     std::filesystem::remove_all(baseRoot);
     return 0;

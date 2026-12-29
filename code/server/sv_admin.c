@@ -88,14 +88,79 @@ static int Number(const char *s, int max)
     return value <= max ? value : -1;
 }
 
+static int PathsEqual(const char *a, const char *b)
+{
+#ifdef _WIN32
+    return !Q_stricmp(a, b);
+#else
+    return !strcmp(a, b);
+#endif
+}
+
+typedef enum {
+    KEY_LOGIN,
+    KEY_PASSWORD,
+    KEY_HASH,
+    KEY_RIGHTS
+} fieldKey_t;
+
+static size_t MatchFieldKey(const char *s, fieldKey_t *outKey)
+{
+    if (!Q_stricmpn(s, "login=", 6)) {
+        if (outKey) {
+            *outKey = KEY_LOGIN;
+        }
+        return 6;
+    }
+    if (!Q_stricmpn(s, "password=", 9)) {
+        if (outKey) {
+            *outKey = KEY_PASSWORD;
+        }
+        return 9;
+    }
+    if (!Q_stricmpn(s, "hash=", 5)) {
+        if (outKey) {
+            *outKey = KEY_HASH;
+        }
+        return 5;
+    }
+    if (!Q_stricmpn(s, "access=", 7) || !Q_stricmpn(s, "rights=", 7)) {
+        if (outKey) {
+            *outKey = KEY_RIGHTS;
+        }
+        return 7;
+    }
+    return 0;
+}
+
+static int HasEmbeddedFieldKey(const char *name)
+{
+    for (const char *p = name; *p; ++p) {
+        if (*p == ' ' || *p == '\t') {
+            const char *q = p;
+            while (*q == ' ' || *q == '\t') {
+                ++q;
+            }
+            if (MatchFieldKey(q, NULL)) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static int ValidLogin(const char *name)
 {
-    if (!name || !*name || strlen(name) >= sizeof(accounts[0].login)
-        || strstr(name, "//") || strstr(name, "/*")) {
+    if (!name || !*name) {
+        return 0;
+    }
+    size_t len = strlen(name);
+    if (len >= sizeof(accounts[0].login) || name[0] == ' ' || name[len - 1] == ' '
+        || strstr(name, "//") || strstr(name, "/*") || HasEmbeddedFieldKey(name)) {
         return 0;
     }
     for (const unsigned char *s = (const unsigned char *)name; *s; ++s) {
-        if (*s <= 32 || *s >= 127 || *s == '"' || *s == '\\' || *s == ';') {
+        if (*s < 32 || *s >= 127 || *s == '"' || *s == '\\' || *s == ';') {
             return 0;
         }
     }
@@ -149,26 +214,176 @@ static void StripUtf8Bom(char *line)
     }
 }
 
-static int ParseRightsToken(const char *tok)
+typedef enum {
+    ENTRY_SKIP,
+    ENTRY_OK,
+    ENTRY_INVALID
+} entryStatus_t;
+
+typedef struct {
+    char *login;
+    char *password;
+    char *hash;
+    int rights;
+} parsedEntry_t;
+
+static entryStatus_t ParseEntryFields(char *line, int allowSection, parsedEntry_t *out, int *sawPlaintext, const char **reason)
 {
-    if (!tok || (strncmp(tok, "access=", 7) && strncmp(tok, "rights=", 7))) {
-        return -1;
+    memset(out, 0, sizeof(*out));
+    if (reason) {
+        *reason = "invalid or missing fields";
     }
-    return Number(tok + 7, ACCESSLEVEL_MAX);
+
+    size_t len = strlen(line);
+    while (len > 0 && (line[len - 1] == ' ' || line[len - 1] == '\t'
+        || line[len - 1] == '\r' || line[len - 1] == '\n')) {
+        line[--len] = '\0';
+    }
+    char *p = line;
+    while (*p == ' ' || *p == '\t') {
+        ++p;
+    }
+    if (!*p || *p == '#' || *p == ';' || !strncmp(p, "//", 2)) {
+        return ENTRY_SKIP;
+    }
+    if (allowSection && *p == '[' && line[len - 1] == ']' && !strchr(p, '=')) {
+        return ENTRY_SKIP;
+    }
+
+    int hasLogin = 0, hasPassword = 0, hasHash = 0, hasRights = 0;
+    const char *rightsVal = NULL;
+    int seenCount = 0;
+
+    while (*p) {
+        if (seenCount == 3) {
+            if (*p == '#' || *p == ';' || !strncmp(p, "//", 2)) {
+                break;
+            }
+            return ENTRY_INVALID;
+        }
+        fieldKey_t keyId;
+        size_t keyLen = MatchFieldKey(p, &keyId);
+        if (!keyLen) {
+            return ENTRY_INVALID;
+        }
+        if ((keyId == KEY_LOGIN && hasLogin)
+            || (keyId == KEY_RIGHTS && hasRights)
+            || ((keyId == KEY_PASSWORD || keyId == KEY_HASH) && (hasPassword || hasHash))) {
+            return ENTRY_INVALID;
+        }
+        if (keyId == KEY_PASSWORD) {
+            hasPassword = 1;
+            if (sawPlaintext) {
+                *sawPlaintext = 1;
+            }
+        }
+        p += keyLen;
+
+        char *val = p;
+        if (*p == '"') {
+            val = ++p;
+            char *end = strchr(p, '"');
+            if (!end) {
+                return ENTRY_INVALID;
+            }
+            *end = '\0';
+            p = end + 1;
+            if (*p && *p != ' ' && *p != '\t') {
+                return ENTRY_INVALID;
+            }
+        } else if (keyId == KEY_LOGIN || keyId == KEY_PASSWORD) {
+            char *scan = p;
+            while (*scan) {
+                if (*scan == ' ' || *scan == '\t') {
+                    char *next = scan;
+                    while (*next == ' ' || *next == '\t') {
+                        ++next;
+                    }
+                    if (MatchFieldKey(next, NULL)) {
+                        break;
+                    }
+                    scan = next;
+                    continue;
+                }
+                ++scan;
+            }
+            char *end = scan;
+            while (end > val && (end[-1] == ' ' || end[-1] == '\t')) {
+                --end;
+            }
+            if (*scan) {
+                char *next = scan;
+                while (*next == ' ' || *next == '\t') {
+                    ++next;
+                }
+                *end = '\0';
+                p = next;
+            } else {
+                *end = '\0';
+                p = scan;
+            }
+        } else {
+            while (*p && *p != ' ' && *p != '\t') {
+                ++p;
+            }
+            if (*p) {
+                *p++ = '\0';
+            }
+        }
+        while (*p == ' ' || *p == '\t') {
+            ++p;
+        }
+
+        switch (keyId) {
+        case KEY_LOGIN:
+            out->login = val;
+            hasLogin = 1;
+            break;
+        case KEY_PASSWORD:
+            out->password = val;
+            break;
+        case KEY_HASH:
+            out->hash = val;
+            hasHash = 1;
+            break;
+        case KEY_RIGHTS:
+            rightsVal = val;
+            hasRights = 1;
+            break;
+        }
+        ++seenCount;
+    }
+
+    if (!hasLogin || (!hasPassword && !hasHash) || !hasRights) {
+        return ENTRY_INVALID;
+    }
+    if (!ValidLogin(out->login)) {
+        if (reason) {
+            *reason = "invalid login";
+        }
+        return ENTRY_INVALID;
+    }
+    out->rights = Number(rightsVal, ACCESSLEVEL_MAX);
+    if (out->rights <= 0) {
+        if (reason) {
+            *reason = "invalid rights";
+        }
+        return ENTRY_INVALID;
+    }
+    return ENTRY_OK;
 }
 
-static int ParseHashedFields(const char *loginTok, char *hashTok, const char *accessTok, account_t *out)
+static int ParseHashedFields(const char *loginVal, char *hashVal, int rights, account_t *out)
 {
-    const char prefix[] = "hash=pbkdf2_sha256:";
-    if (!loginTok || strncmp(loginTok, "login=", 6) || !ValidLogin(loginTok + 6)
-        || !hashTok || strncmp(hashTok, prefix, sizeof(prefix) - 1)) {
+    const char prefix[] = "pbkdf2_sha256:";
+    if (!loginVal || !ValidLogin(loginVal) || !hashVal
+        || strncmp(hashVal, prefix, sizeof(prefix) - 1) || rights <= 0 || rights > ACCESSLEVEL_MAX) {
         return 0;
     }
-    int rights = ParseRightsToken(accessTok);
-    char *iterations = hashTok + sizeof(prefix) - 1;
+    char *iterations = hashVal + sizeof(prefix) - 1;
     char *salt = strchr(iterations, ':');
     char *digest = salt ? strchr(salt + 1, ':') : NULL;
-    if (rights <= 0 || !digest) {
+    if (!digest) {
         return 0;
     }
     *salt++ = 0;
@@ -180,29 +395,23 @@ static int ParseHashedFields(const char *loginTok, char *hashTok, const char *ac
         || !Decode(digest, parsed.digest, sizeof(parsed.digest))) {
         return 0;
     }
-    strcpy(parsed.login, loginTok + 6);
+    strcpy(parsed.login, loginVal);
     *out = parsed;
     return 1;
 }
 
 static int ParseAccount(char *line, int *sawPlaintext)
 {
-    char *login = strtok(line, " \t\r\n");
-    if (!login || *login == '#' || !strncmp(login, "//", 2)) {
+    parsedEntry_t fields;
+    entryStatus_t status = ParseEntryFields(line, 0, &fields, sawPlaintext, NULL);
+    if (status == ENTRY_SKIP) {
         return 1;
     }
-
-    char *hash = strtok(NULL, " \t\r\n");
-    char *access = strtok(NULL, " \t\r\n");
-    if ((hash && !strncmp(hash, "password=", 9)) || (access && !strncmp(access, "password=", 9))) {
-        if (sawPlaintext) {
-            *sawPlaintext = 1;
-        }
+    if (status != ENTRY_OK || fields.password || !fields.hash) {
         return 0;
     }
-    if (count == ADMIN_CAPACITY || strncmp(login, "login=", 6) || !ValidLogin(login + 6)
-        || FindAccount(login + 6) || strtok(NULL, " \t\r\n")
-        || !ParseHashedFields(login, hash, access, &accounts[count])) {
+    if (count == ADMIN_CAPACITY || FindAccount(fields.login)
+        || !ParseHashedFields(fields.login, fields.hash, fields.rights, &accounts[count])) {
         return 0;
     }
     ++count;
@@ -282,12 +491,7 @@ static loadStatus_t Load(char *loadedPath, size_t loadedPathSize, char *fallback
         return LOAD_INVALID_PATH;
     }
     if (!BuildPathForName(Cvar_VariableString("fs_basepath"), adminFile->string, basePath, sizeof(basePath))
-#ifdef _WIN32
-        || !Q_stricmp(homePath, basePath)
-#else
-        || !strcmp(homePath, basePath)
-#endif
-    ) {
+        || PathsEqual(homePath, basePath)) {
         basePath[0] = '\0';
     }
     if (loadedPath && loadedPathSize) {
@@ -322,32 +526,59 @@ static loadStatus_t Load(char *loadedPath, size_t loadedPathSize, char *fallback
     int valid = 1;
     int sawPlaintext = 0;
     int firstLine = 1;
+    int skippingLongLine = 0;
     size_t len = 0;
     int c;
     while ((c = fgetc(file)) != EOF) {
+        if (skippingLongLine) {
+            if (c == '\n') {
+                skippingLongLine = 0;
+            }
+            continue;
+        }
         if (c == '\n') {
             line[len] = 0;
             if (firstLine) {
                 StripUtf8Bom(line);
                 firstLine = 0;
             }
-            if (!ParseAccount(line, &sawPlaintext)) {
-                valid = 0;
-                break;
+            if (valid) {
+                if (!ParseAccount(line, &sawPlaintext)) {
+                    valid = 0;
+                }
+            } else if (!sawPlaintext) {
+                parsedEntry_t dummy;
+                ParseEntryFields(line, 1, &dummy, &sawPlaintext, NULL);
             }
+            SV_AdminWipe(line, sizeof(line));
             len = 0;
         } else if (!c || len == sizeof(line) - 1) {
             valid = 0;
-            break;
+            SV_AdminWipe(line, sizeof(line));
+            len = 0;
+            if (c != '\n') {
+                skippingLongLine = 1;
+            }
         } else {
             line[len++] = (char)c;
         }
     }
-    line[len] = 0;
-    if (firstLine && len) {
-        StripUtf8Bom(line);
+    if (len) {
+        line[len] = 0;
+        if (firstLine) {
+            StripUtf8Bom(line);
+        }
+        if (valid) {
+            if (!ParseAccount(line, &sawPlaintext)) {
+                valid = 0;
+            }
+        } else if (!sawPlaintext) {
+            parsedEntry_t dummy;
+            ParseEntryFields(line, 1, &dummy, &sawPlaintext, NULL);
+        }
     }
-    if (!valid || ferror(file) || (len && !ParseAccount(line, &sawPlaintext))) {
+    SV_AdminWipe(line, sizeof(line));
+    if (!valid || ferror(file)) {
         count = 0;
         fclose(file);
         return sawPlaintext ? LOAD_PLAINTEXT : LOAD_ERROR;
@@ -563,35 +794,48 @@ static void Edit(void)
     Com_Printf("Admin account %s %s (%s).\n", login, add ? "added" : "deleted", savePath);
 }
 
-static int ParseImportLine(char *line, account_t *list, int *listCount)
+static int ParseImportLine(char *line, account_t *list, int *listCount, const char **reason)
 {
-    char *login = strtok(line, " \t\r\n");
-    if (!login || *login == '#' || !strncmp(login, "//", 2)) {
+    parsedEntry_t fields;
+    entryStatus_t status = ParseEntryFields(line, 1, &fields, NULL, reason);
+    if (status == ENTRY_SKIP) {
         return 1;
     }
-
-    char *cred = strtok(NULL, " \t\r\n");
-    char *access = strtok(NULL, " \t\r\n");
-    if (*listCount == ADMIN_CAPACITY || strncmp(login, "login=", 6) || !ValidLogin(login + 6)
-        || FindAccountIn(list, *listCount, login + 6) || !cred || !access || strtok(NULL, " \t\r\n")) {
+    if (status != ENTRY_OK) {
+        return 0;
+    }
+    if (*listCount == ADMIN_CAPACITY) {
+        if (reason) {
+            *reason = "admin capacity exceeded";
+        }
+        return 0;
+    }
+    if (FindAccountIn(list, *listCount, fields.login)) {
+        if (reason) {
+            *reason = "duplicate login";
+        }
         return 0;
     }
 
-    if (!strncmp(cred, "password=", 9)) {
-        int rights = ParseRightsToken(access);
-        const char *pw = cred + 9;
-        if (rights <= 0 || !*pw || strlen(pw) > 128) {
+    if (fields.password) {
+        if (!*fields.password || strlen(fields.password) > 128) {
+            if (reason) {
+                *reason = "invalid password";
+            }
             return 0;
         }
         account_t entry = {0};
         if (!Sys_RandomBytes(entry.salt, sizeof(entry.salt))) {
+            if (reason) {
+                *reason = "salt generation failed";
+            }
             return 0;
         }
         adminHash_t job;
-        strcpy(entry.login, login + 6);
-        entry.rights = rights;
+        strcpy(entry.login, fields.login);
+        entry.rights = fields.rights;
         entry.rounds = ADMIN_ROUNDS;
-        SV_AdminHashStart(&job, pw, entry.salt, sizeof(entry.salt), entry.rounds);
+        SV_AdminHashStart(&job, fields.password, entry.salt, sizeof(entry.salt), entry.rounds);
         SV_AdminHashStep(&job, job.remaining);
         memcpy(entry.digest, job.digest, sizeof(entry.digest));
         SV_AdminWipe(&job, sizeof(job));
@@ -599,14 +843,106 @@ static int ParseImportLine(char *line, account_t *list, int *listCount)
         return 1;
     }
 
-    if (!strncmp(cred, "hash=pbkdf2_sha256:", 19)) {
-        if (!ParseHashedFields(login, cred, access, &list[*listCount])) {
-            return 0;
+    if (!ParseHashedFields(fields.login, fields.hash, fields.rights, &list[*listCount])) {
+        if (reason) {
+            *reason = "invalid hash";
         }
-        ++(*listCount);
-        return 1;
+        return 0;
     }
-    return 0;
+    ++(*listCount);
+    return 1;
+}
+
+static FILE *OpenImportFile(const char *explicitName, char *srcPath, size_t srcPathSize)
+{
+    const char *homeRoot = Cvar_VariableString("fs_homeconfigpath");
+    const char *baseRoot = Cvar_VariableString("fs_basepath");
+    const char *candidates[3];
+    size_t candidateCount = 0;
+
+    if (explicitName) {
+        candidates[candidateCount++] = explicitName;
+    } else {
+        const char *defaults[] = {"admins.ini", "admin.ini", adminFile->string};
+        for (size_t i = 0; i < ARRAY_LEN(defaults); ++i) {
+            int dup = 0;
+            for (size_t j = 0; j < candidateCount; ++j) {
+                if (!Q_stricmp(candidates[j], defaults[i])) {
+                    dup = 1;
+                    break;
+                }
+            }
+            if (!dup) {
+                candidates[candidateCount++] = defaults[i];
+            }
+        }
+    }
+
+    char firstHome[MAX_OSPATH] = "";
+    char firstBase[MAX_OSPATH] = "";
+    for (size_t i = 0; i < candidateCount; ++i) {
+        char homeSrc[MAX_OSPATH];
+        char baseSrc[MAX_OSPATH];
+        if (!BuildPathForName(homeRoot, candidates[i], homeSrc, sizeof(homeSrc))) {
+            if (explicitName) {
+                Com_Printf("Invalid admin import filename '%s'. Use a filename inside '%s/' (for example: sv_admin_import %s).\n",
+                    explicitName, FS_GetCurrentGameDir(), adminFile->string);
+                return NULL;
+            }
+            continue;
+        }
+        if (!BuildPathForName(baseRoot, candidates[i], baseSrc, sizeof(baseSrc))
+            || PathsEqual(homeSrc, baseSrc)) {
+            baseSrc[0] = '\0';
+        }
+        if (i == 0) {
+            Q_strncpyz(firstHome, homeSrc, (int)sizeof(firstHome));
+            Q_strncpyz(firstBase, baseSrc, (int)sizeof(firstBase));
+        }
+
+        FILE *file = fopen(homeSrc, "rb");
+        if (file) {
+            Q_strncpyz(srcPath, homeSrc, (int)srcPathSize);
+            return file;
+        }
+        if (errno != ENOENT) {
+            Com_Printf("Admin import file '%s' is unreadable.\n", homeSrc);
+            return NULL;
+        }
+        if (baseSrc[0]) {
+            file = fopen(baseSrc, "rb");
+            if (file) {
+                Q_strncpyz(srcPath, baseSrc, (int)srcPathSize);
+                return file;
+            }
+            if (errno != ENOENT) {
+                Com_Printf("Admin import file '%s' is unreadable.\n", baseSrc);
+                return NULL;
+            }
+        }
+    }
+
+    if (explicitName) {
+        if (firstBase[0]) {
+            Com_Printf("Admin import file not found at '%s' or '%s'.\n", firstHome, firstBase);
+        } else {
+            Com_Printf("Admin import file not found at '%s'.\n", firstHome);
+        }
+    } else {
+        char names[MAX_QPATH * 3 + 16] = "";
+        for (size_t i = 0; i < candidateCount; ++i) {
+            Q_strcat(names, sizeof(names), i ? ", " : "");
+            Q_strcat(names, sizeof(names), candidates[i]);
+        }
+        const char *homeDir = FS_BuildOSPath(homeRoot, FS_GetCurrentGameDir(), "");
+        const char *baseDir = FS_BuildOSPath(baseRoot, FS_GetCurrentGameDir(), "");
+        if (baseRoot && *baseRoot && !PathsEqual(homeDir, baseDir)) {
+            Com_Printf("No admin import file (%s) found in '%s' or '%s'.\n", names, homeDir, baseDir);
+        } else {
+            Com_Printf("No admin import file (%s) found in '%s'.\n", names, homeDir);
+        }
+    }
+    return NULL;
 }
 
 static void Import(void)
@@ -615,51 +951,19 @@ static void Import(void)
         Com_Printf("Usage: sv_admin_import [filename]\n");
         return;
     }
-    const char *srcName = Cmd_Argc() == 2 ? Cmd_Argv(1) : "admins.ini";
-    char homeSrc[MAX_OSPATH];
-    char baseSrc[MAX_OSPATH];
-    char srcPath[MAX_OSPATH];
-    if (!BuildPathForName(Cvar_VariableString("fs_homeconfigpath"), srcName, homeSrc, sizeof(homeSrc))) {
-        Com_Printf("Invalid admin import filename '%s'.\n", srcName);
-        return;
-    }
-    if (!BuildPathForName(Cvar_VariableString("fs_basepath"), srcName, baseSrc, sizeof(baseSrc))
-#ifdef _WIN32
-        || !Q_stricmp(homeSrc, baseSrc)
-#else
-        || !strcmp(homeSrc, baseSrc)
-#endif
-    ) {
-        baseSrc[0] = '\0';
-    }
-    Q_strncpyz(srcPath, homeSrc, (int)sizeof(srcPath));
-    FILE *file = fopen(homeSrc, "rb");
+    const char *explicitName = Cmd_Argc() == 2 ? Cmd_Argv(1) : NULL;
+    char srcPath[MAX_OSPATH] = "";
+    FILE *file = OpenImportFile(explicitName, srcPath, sizeof(srcPath));
     if (!file) {
-        if (errno == ENOENT && baseSrc[0]) {
-            file = fopen(baseSrc, "rb");
-            if (file) {
-                Q_strncpyz(srcPath, baseSrc, (int)sizeof(srcPath));
-            } else if (errno == ENOENT) {
-                Com_Printf("Admin import file not found at '%s' or '%s'.\n", homeSrc, baseSrc);
-                return;
-            } else {
-                Com_Printf("Admin import file '%s' is unreadable.\n", baseSrc);
-                return;
-            }
-        } else if (errno == ENOENT) {
-            Com_Printf("Admin import file not found at '%s'.\n", homeSrc);
-            return;
-        } else {
-            Com_Printf("Admin import file '%s' is unreadable.\n", homeSrc);
-            return;
-        }
+        return;
     }
 
     account_t imported[ADMIN_CAPACITY];
     int importedCount = 0;
-    char line[256];
+    char line[1024];
     int valid = 1;
     int lineNum = 1;
+    const char *reason = NULL;
     size_t len = 0;
     int c;
     while ((c = fgetc(file)) != EOF) {
@@ -668,7 +972,7 @@ static void Import(void)
             if (lineNum == 1) {
                 StripUtf8Bom(line);
             }
-            if (!ParseImportLine(line, imported, &importedCount)) {
+            if (!ParseImportLine(line, imported, &importedCount, &reason)) {
                 valid = 0;
                 SV_AdminWipe(line, sizeof(line));
                 break;
@@ -676,8 +980,14 @@ static void Import(void)
             SV_AdminWipe(line, sizeof(line));
             len = 0;
             ++lineNum;
-        } else if (!c || len == sizeof(line) - 1) {
+        } else if (!c) {
             valid = 0;
+            reason = "binary NUL byte";
+            SV_AdminWipe(line, sizeof(line));
+            break;
+        } else if (len == sizeof(line) - 1) {
+            valid = 0;
+            reason = "line too long";
             SV_AdminWipe(line, sizeof(line));
             break;
         } else {
@@ -689,15 +999,19 @@ static void Import(void)
         if (lineNum == 1) {
             StripUtf8Bom(line);
         }
-        if (!ParseImportLine(line, imported, &importedCount)) {
+        if (!ParseImportLine(line, imported, &importedCount, &reason)) {
             valid = 0;
         }
     }
     SV_AdminWipe(line, sizeof(line));
     int readErr = ferror(file);
     fclose(file);
+    if (readErr) {
+        reason = "read error";
+    }
     if (!valid || readErr) {
-        Com_Printf("Import failed at line %d of '%s'. No changes made.\n", lineNum, srcPath);
+        Com_Printf("Import failed at line %d of '%s' (%s). No changes made.\n",
+            lineNum, srcPath, reason ? reason : "invalid entry");
         return;
     }
     if (importedCount == 0) {
@@ -709,10 +1023,14 @@ static void Import(void)
     char savePath[MAX_OSPATH];
     RevokeAll();
     loadStatus_t status = Load(destPath, sizeof(destPath), NULL, 0);
-    if (status == LOAD_PLAINTEXT && !Q_stricmp(srcName, adminFile->string)) {
+    if (PathsEqual(srcPath, destPath) && (status == LOAD_PLAINTEXT || status == LOAD_ERROR)) {
         count = 0;
+    } else if (status == LOAD_PLAINTEXT) {
+        Com_Printf("Cannot import into plaintext admin file '%s'. Run 'sv_admin_import %s' first.\n",
+            destPath, adminFile->string);
+        return;
     } else if (status != LOAD_OK && status != LOAD_MISSING) {
-        Com_Printf("Cannot import into invalid or unreadable admin file.\n");
+        Com_Printf("Cannot import into invalid or unreadable admin file '%s'.\n", destPath);
         return;
     }
 
@@ -748,11 +1066,7 @@ static void Import(void)
         Com_Printf("Imported %d admin account%s from '%s' into '%s'.\n",
             added, added == 1 ? "" : "s", srcPath, savePath);
     }
-#ifdef _WIN32
-    if (Q_stricmp(srcPath, savePath)) {
-#else
-    if (strcmp(srcPath, savePath)) {
-#endif
+    if (!PathsEqual(srcPath, savePath)) {
         Com_Printf("Remove the plaintext file '%s' once verified.\n", srcPath);
     }
 }
