@@ -206,6 +206,12 @@ private:
     int               m_iEnemyEyesTag;
 
     struct ObjectiveGoal {
+        enum class Role {
+            Unassigned,
+            Interact,
+            Guard
+        };
+
         struct Retry {
             SafePtr<Entity> bomb;
             int             until;
@@ -216,8 +222,10 @@ private:
         std::vector<Retry> retries;
         teamtype_t         team         = TEAM_NONE;
         teamtype_t         plantingTeam = TEAM_NONE;
+        Role               role         = Role::Unassigned;
         Vector             destination{0, 0, 0};
         int                nextSearch      = 0;
+        int                nextGuardMove   = 0;
         int                waitForAimUntil = 0;
         int                readyAt         = 0;
         int                holdUntil       = 0;
@@ -296,7 +304,10 @@ private:
     static void InitState_Objective(botfunc_t *func);
     bool        CheckCondition_Objective(void);
     void        State_Objective(void);
-    void        FindObjectiveGoal(bool planting);
+    void        State_ObjectiveGuard(void);
+    bool        HasValidObjectiveGoal(bool planting) const;
+    bool        TeammateClaimsObjective(Entity *trigger) const;
+    void        FindObjectiveGoal(bool planting, bool teamwork);
     void        ClearObjectiveGoal(void);
     void        ResetObjectiveGoal(void);
     void        RetryObjectiveGoal(void);
