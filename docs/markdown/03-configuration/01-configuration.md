@@ -94,6 +94,12 @@ To calculate IP subnets, search for `IP subnet calculator` on Internet.
 
 ## Game settings
 
+### Crosshair size
+
+Crosshair artwork is drawn at its native size by default. To use a fixed size regardless of the texture dimensions, set `cg_crosshair_size` to the desired longest edge in HUD units (4–128). The crosshair remains centered and keeps the artwork's aspect ratio. For example, `set cg_crosshair_size 24` gives normal and friendly crosshairs the same longest edge.
+
+`cg_crosshair_friend_size` can override the friendly crosshair separately. Its default of `-1` follows `cg_crosshair_size`. A value of `0` uses the friendly artwork's native size. These settings are saved and do not change `ui_crosshair`, which still controls visibility.
+
 ### Chat
 
 Chat messages are logged to console and in the logfile by default, without requiring to set the `developer` variable.
