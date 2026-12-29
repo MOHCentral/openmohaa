@@ -76,6 +76,7 @@ private:
     Vector CalculateRelativeWishDirection(const Vector& dir) const;
     void   CheckAttractiveNodes();
     void   CheckEndPos(Entity *entity);
+    bool   CheckCrouch(usercmd_t& botcmd, bool wasCrouchPressed);
     void   CheckJump(usercmd_t& botcmd);
     void   CheckJumpOverEdge(usercmd_t& botcmd);
     void   NewMove();
@@ -108,6 +109,7 @@ private:
     int    m_iLastBlockTime;
     int    m_iTempAwayState;
     bool   m_bPathing;
+    bool   m_bAutoCrouched = false;
 
     enum class LadderMove {
         Climbing,
