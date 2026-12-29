@@ -782,6 +782,7 @@ public:
     void AmmoAmountChanged(Ammo *ammo, int inclip = 0) override;
 
     void WaitForState(Event *ev);
+    void WaitForPlayerState(Event *ev);
     void SkipCinematic(Event *ev);
     void SetDamageMultiplier(Event *ev);
     void LogStats(Event *ev);
