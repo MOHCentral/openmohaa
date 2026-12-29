@@ -339,13 +339,18 @@ void SV_DirectConnect( netadr_t from ) {
 	challenge_t* ch;
 	const serverBan_t *ban;
 
-	Q_strncpyz( userinfo, Cmd_Argv(1), sizeof(userinfo) );
+	denied = SV_NameFilterCheck(Cmd_Argv(1), NULL);
+	if (denied) {
+		SV_NET_OutOfBandPrint(&svs.netprofile, from, "droperror\n%s\n", denied);
+		return;
+	}
+	Q_strncpyz(userinfo, Cmd_Argv(1), sizeof(userinfo));
 	SV_AdminStripUserinfo(userinfo);
 	if (!SV_AdminNameAllowed(NULL, Info_ValueForKey(userinfo, "name"))) {
 		SV_NET_OutOfBandPrint(&svs.netprofile, from, "droperror\nName unavailable");
 		return;
 	}
-	Com_DPrintf ("SVC_DirectConnect ()\n>>>%s<<<\n", userinfo);
+	Com_DPrintf("SVC_DirectConnect ()\n");
 	
 	// Check whether this client is banned.
 	ban = SV_FindBan(&from);
@@ -622,7 +627,10 @@ gotnewcl:
 		newcl->gamespyId = ch->gamespyId;
 	}
 
-	SV_UserinfoChanged( newcl );
+	// Already validated and stripped before ClientConnect.
+	if (!SV_UserinfoChanged(newcl, NULL)) {
+		return;
+	}
 
 	if (sv_netprofile->integer) {
 		SV_NET_UpdateClientNetProfileInfo(&newcl->netprofile, newcl->rate);
@@ -1496,12 +1504,21 @@ Pull specific info from a newly changed userinfo string
 into a more C friendly form.
 =================
 */
-void SV_UserinfoChanged( client_t *cl ) {
+qboolean SV_UserinfoChanged( client_t *cl, char *input ) {
 	char	*val;
 	char	*ip;
 	int		i;
 	int	len;
 	char oldname[MAX_NAME_LENGTH];
+
+	if (input) {
+		const char *denied = SV_NameFilterCheck(input, cl->userinfo);
+		if (denied) {
+			SV_DropClient(cl, denied);
+			return qfalse;
+		}
+		Q_strncpyz(cl->userinfo, input, sizeof(cl->userinfo));
+	}
 
     // Added in OPM
 	Q_strncpyz( oldname, cl->name, sizeof(oldname) );
@@ -1599,11 +1616,12 @@ void SV_UserinfoChanged( client_t *cl ) {
 	else
 		len = strlen( ip ) + 4 + strlen( cl->userinfo );
 
-	if( len >= MAX_INFO_STRING )
+	if( len >= MAX_INFO_STRING ) {
 		SV_DropClient( cl, "userinfo string length exceeded" );
-	else
-		Info_SetValueForKey( cl->userinfo, "ip", ip );
-
+		return qfalse;
+	}
+	Info_SetValueForKey( cl->userinfo, "ip", ip );
+	return qtrue;
 }
 
 
@@ -1617,10 +1635,10 @@ static void SV_UpdateUserinfo_f( client_t *cl ) {
 		SV_SendServerCommand(cl, "print \"Name unavailable\n\"");
 		return;
 	}
-	Q_strncpyz( cl->userinfo, Cmd_Argv(1), sizeof(cl->userinfo) );
+	if (!SV_UserinfoChanged(cl, Cmd_Argv(1))) {
+		return;
+	}
 	SV_AdminStripUserinfo(cl->userinfo);
-
-	SV_UserinfoChanged( cl );
 	// call prog code to allow overrides
 	ge->ClientUserinfoChanged( ( gentity_t * )SV_GentityNum( cl - svs.clients ), cl->userinfo );
 }
@@ -1697,12 +1715,14 @@ void SV_ExecuteClientCommand( client_t *cl, const char *s, qboolean clientOK ) {
 		return;
 	}
 	if (developer->integer == 2 && Q_stricmp(Cmd_Argv(0), "userinfo")) {
-		Com_DPrintf("clientCommand: %s : %i : %s\n", cl->name, cl->lastClientCommand, s);
+		Com_DPrintf("clientCommand: %s : %i : %s\n", cl->name, cl->lastClientCommand,
+			Q_stristr(s, "cl_namepass") || Q_stristr(s, "protname") ? "[private]" : s);
 	}
 
 	// see if it is a server level command
 	for (u=ucmds ; u->name ; u++) {
-		if (!strcmp (Cmd_Argv(0), u->name) ) {
+		if (!strcmp(Cmd_Argv(0), u->name) ||
+			(u->func == SV_UpdateUserinfo_f && !Q_stricmp(Cmd_Argv(0), u->name))) {
 			u->func( cl );
 			bProcessed = qtrue;
 			break;
@@ -1789,7 +1809,17 @@ static qboolean SV_ClientCommand( client_t *cl, msg_t *msg ) {
 	// It's the reason why clients often get the 'bad command byte' error in multiplayer, after spawning a model or using 'give all'.
 	//==
 	cl->lastClientCommand = seq;
-	Com_sprintf(cl->lastClientCommandString, sizeof(cl->lastClientCommandString), "%s", s);
+	// Legacy netchan encoding requires the exact acknowledged command bytes.
+	const char *saved = s;
+#ifdef LEGACY_PROTOCOL
+	if (!cl->compat)
+#endif
+	{
+		if (Q_stristr(s, "cl_namepass")) {
+			saved = "userinfo";
+		}
+	}
+	Q_strncpyz(cl->lastClientCommandString, saved, sizeof(cl->lastClientCommandString));
 
 	// Actual execution of the command
 	SV_ExecuteClientCommand( cl, s, clientOk );

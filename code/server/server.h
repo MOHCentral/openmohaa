@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../fgame/bg_public.h"
 #include "../fgame/g_public.h"
 #include "sv_ban_wildcard.h"
+#include "sv_namefilter.h"
 #ifndef DEDICATED
 #  include "../client/snd_local.h"
 #endif
@@ -519,7 +520,7 @@ void SV_DirectConnect( netadr_t from );
 void SV_AuthorizeIpPacket( netadr_t from );
 
 void SV_ExecuteClientMessage( client_t *cl, msg_t *msg );
-void SV_UserinfoChanged( client_t *cl );
+qboolean SV_UserinfoChanged( client_t *cl, char *input );
 
 void SV_ClientEnterWorld( client_t *client, usercmd_t *cmd );
 void SV_FreeClient(client_t *client);

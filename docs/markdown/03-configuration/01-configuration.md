@@ -101,6 +101,38 @@ Examples:
 
 To calculate IP subnets, search for `IP subnet calculator` on Internet.
 
+### Banning and protecting player names
+
+Both lists start empty. The server checks names on connect and on name changes.
+Matching ignores case and uses the name as displayed by the game. Bans take
+precedence over password protection. A rejected name change disconnects the player.
+
+| Server command | Effect |
+|---|---|
+| `banname "Example Player"` | Ban this exact name. |
+| `banname example 1` | Ban any name containing `example`. Use `0` to switch back to exact matching. |
+| `unbanname example` | Remove the rule for `example`. |
+| `protname "Team Captain" <password>` | Protect this exact name or replace its password. |
+| `unprotname "Team Captain"` | Remove protection. |
+| `listnames [page]` and `listprotnames [page]` | Show 20 entries per page, starting at page 1. Valid pages run from 1 to 20. |
+| `rehashnames` | Reload both files after manual edits. |
+
+The server saves the files under the current game directory in its home
+configuration path. `sv_nameBanFile` defaults to `namefilter.cfg`. Use one name
+per line and append ` ~any` for substring matching. `sv_protNameFile` defaults
+to `protectednamefilter.cfg`. Use `protname` to generate salted SHA-256 records.
+Both files accept `//` comments. Commands rewrite the list and discard comments.
+
+Players supply the password through the `cl_namepass` userinfo field. OpenMoHAA
+clears user-created userinfo variables when starting a connection, so enter
+`name "Team Captain"; connect <server>; setu cl_namepass <password>` as one
+console line. For an in-game rename, use `setu cl_namepass <password>; name "Team Captain"`.
+An unchanged name can survive a gamestate reset without resending the password.
+
+Use a unique password for each server. The game protocol sends it to the server
+and local console history may retain it. The server removes the field before
+passing userinfo to the game or other players.
+
 ## Game settings
 
 ### Chat
