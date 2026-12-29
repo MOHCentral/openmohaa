@@ -66,8 +66,8 @@ def set_site(server, bot, site, visible):
     server.expect(fr"teamwork test: site {site} visible={visible}")
 
 
-def observe(server, bot, team="allies", alive=1):
-    fixture(server, bot, "observe")
+def observe(server, bot, team="allies", alive=1, site=PRIMARY_SITE):
+    fixture(server, bot, "observe", site)
     state = server.expect(fr"teamwork test: {bot.name} {team} alive={alive} live=(\d+) held=(\d+) distance=(\d+)")
     return SiteObservation(*(int(value) for value in state.groups()))
 
@@ -110,10 +110,16 @@ def exercise_defense(server, planter, defenders):
     start = server.expect(fr"bot objective: (bot\d+) use {site}\b", approach_timeout)
     handler = next(bot for bot in defenders if bot.name == start[1])
     guard = next(bot for bot in defenders if bot != handler)
-    if f"bot objective: {guard.name} guard {site} " not in server.output():
-        raise AssertionError(f"{guard.name} did not guard {site}")
-    if server.state(handler, site) != BombState(1, 0, 1, 1) or server.state(guard, site) != BombState(1, 0, 1, 0):
-        raise AssertionError("Expected only the assigned defender to hold Use")
+    if server.state(handler, site) != BombState(1, 0, 1, 1):
+        raise AssertionError("The handler did not hold Use on the live bomb")
+    # A route retry can swap roles before either defender reaches the site.
+    # A distant bot can also press Use for a door or ladder along the way.
+    other = observe(server, guard, team="axis", site=site)
+    log = server.output()
+    if not any(f"bot objective: {bot.name} guard {site} " in log for bot in defenders):
+        raise AssertionError(f"Neither defender guarded {site}")
+    if (other.held and other.distance <= 128) or re.search(fr"bot objective: {guard.name} use {site}\b", log):
+        raise AssertionError(f"Both defenders tried to use {site} at once")
 
     server.bot_command(handler, "hurt 1000")
     expect_goal(server, guard, "defuse", site)
