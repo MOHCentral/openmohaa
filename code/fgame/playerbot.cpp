@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "playerbot.h"
 #include "consoleevent.h"
 #include "debuglines.h"
+#include "doors.h"
 #include "scriptexception.h"
 #include "vehicleturret.h"
 #include "weaputils.h"
@@ -196,33 +197,49 @@ void BotController::UpdateBotStates(void)
 
 void BotController::CheckUse(void)
 {
-    Vector  dir;
-    Vector  start;
-    Vector  end;
-    trace_t trace;
+    static cvar_t *useDoors = gi.Cvar_Get("g_bot_use_doors", "0", 0);
+    const bool     onLadder = controlledEnt->GetLadder() != nullptr;
 
-    if (controlledEnt->GetLadder()) {
+    if (useDoors->integer) {
+        // A brief loss of sight doesn't reset the retry budget. Walking away does.
+        if (doorUse.master && (controlledEnt->origin - doorUse.approachOrigin).lengthSquared() > Square(128)) {
+            doorUse = {};
+        }
+
+        Entity *blocker = onLadder ? movement.GetLadderClimbBlocker() : GetPathBlocker();
+        if (blocker && blocker->IsSubclassOfDoor()) {
+            TryUseDoor(static_cast<Door&>(*blocker));
+            return;
+        }
+
+        if (onLadder) {
+            m_botCmd.buttons &= ~BUTTON_USE;
+        }
+    } else if (doorUse.master) {
+        doorUse = {};
+    }
+
+    if (onLadder) {
         return;
     }
 
+    Vector dir;
     controlledEnt->angles.AngleVectorsLeft(&dir);
 
-    start = controlledEnt->origin + Vector(0, 0, controlledEnt->viewheight);
-    end   = controlledEnt->origin + Vector(0, 0, controlledEnt->viewheight) + dir * 64;
-
-    trace = G_Trace(
+    const Vector  start = controlledEnt->origin + Vector(0, 0, controlledEnt->viewheight);
+    const Vector  end   = start + dir * 64;
+    const trace_t trace = G_Trace(
         start, vec_zero, vec_zero, end, controlledEnt, MASK_USABLE | MASK_LADDER, false, "BotController::CheckUse"
     );
 
-    if (!trace.ent || trace.ent->entity == world) {
+    if (!trace.ent || !trace.ent->entity || trace.ent->entity == world) {
         m_botCmd.buttons &= ~BUTTON_USE;
         return;
     }
 
     if (trace.ent->entity->IsSubclassOfDoor()) {
         Door *door = static_cast<Door *>(trace.ent->entity);
-        if (door->isOpen()) {
-            // Don't use an open door
+        if (useDoors->integer || door->isOpen()) {
             m_botCmd.buttons &= ~BUTTON_USE;
             return;
         }
@@ -231,27 +248,76 @@ void BotController::CheckUse(void)
         return;
     }
 
-    //
-    // Toggle the use button
-    //
     m_botCmd.buttons ^= BUTTON_USE;
+}
 
-#if 0
-    Vector  forward;
-    Vector  start, end;
+Entity *BotController::GetPathBlocker()
+{
+    if (!movement.IsMoving() || !(m_botCmd.forwardmove || m_botCmd.rightmove)) {
+        return nullptr;
+    }
 
-    AngleVectors(controlledEnt->GetViewAngles(), forward, NULL, NULL);
+    Vector dir           = movement.GetCurrentGoal() - controlledEnt->origin;
+    dir.z                = 0;
+    const float distance = dir.normalize();
+    if (distance == 0) {
+        return nullptr;
+    }
 
-    start = (controlledEnt->m_vViewPos - forward * 12.0f);
-    end   = (controlledEnt->m_vViewPos + forward * 128.0f);
+    const Vector  start = controlledEnt->origin + Vector(0, 0, STEPSIZE);
+    const Vector  end   = start + dir * Q_min(distance, 64.0f);
+    const Vector  maxs  = controlledEnt->maxs - Vector(0, 0, STEPSIZE);
+    const trace_t trace = G_Trace(
+        start, controlledEnt->mins, maxs, end, controlledEnt, MASK_PLAYERSOLID, true, "BotController::GetPathBlocker"
+    );
+    return trace.fraction < 1.0f && trace.ent ? trace.ent->entity : nullptr;
+}
 
-    trace = G_Trace(start, vec_zero, vec_zero, end, controlledEnt, MASK_LADDER, qfalse, "checkladder");
-    if (trace.ent->entity && trace.ent->entity->isSubclassOf(FuncLadder)) {
+void BotController::TryUseDoor(Door& door)
+{
+    const bool wasPressed = (m_botCmd.buttons & BUTTON_USE) != 0;
+    m_botCmd.buttons &= ~BUTTON_USE;
+
+    Door *master = door.GetClosedUseMaster();
+    if (wasPressed || !master || controlledEnt->CurrentCamera() || controlledEnt->GetTurret()
+        || controlledEnt->GetVehicle() || (controlledEnt->edict->r.svFlags & SVF_NOCLIENT)
+        || (g_protocol >= protocol_e::PROTOCOL_MOHTA_MIN
+            && (m_botCmd.buttons & (BUTTON_ATTACKLEFT | BUTTON_ATTACKRIGHT)))) {
         return;
     }
 
-    m_botCmd.buttons ^= BUTTON_USE;
-#endif
+    constexpr int maxPresses    = 3;
+    constexpr int pressInterval = 500;
+    const bool    sameDoor      = doorUse.master == master;
+    if (level.inttime < doorUse.nextPress || (sameDoor && doorUse.presses >= maxPresses)) {
+        return;
+    }
+
+    // ClientThink reads the pending eye info before dispatching Use.
+    const Vector viewPos    = controlledEnt->origin + Vector(m_botEyes.ofs[0], m_botEyes.ofs[1], m_botEyes.ofs[2]);
+    const Vector viewAngles = Vector(m_botEyes.angles[0], m_botEyes.angles[1], 0);
+    int          touch[MAX_GENTITIES];
+    const int    count     = controlledEnt->getUseableEntities(touch, MAX_GENTITIES, viewPos, viewAngles, true);
+    bool         reachable = false;
+    for (int i = 0; i < count; ++i) {
+        const gentity_t& hit = g_entities[touch[i]];
+        if (hit.inuse && hit.entity && hit.entity->IsSubclassOfDoor()) {
+            // Use can reach multiple entities. Only press for the blocking door's group.
+            if (static_cast<Door *>(hit.entity)->GetClosedUseMaster() != master) {
+                return;
+            }
+            reachable = true;
+        }
+    }
+
+    if (reachable) {
+        if (!sameDoor) {
+            doorUse = {master, controlledEnt->origin};
+        }
+        m_botCmd.buttons |= BUTTON_USE;
+        doorUse.nextPress = level.inttime + pressInterval;
+        ++doorUse.presses;
+    }
 }
 
 bool BotController::CheckWindows(void)
@@ -1308,6 +1374,7 @@ void BotController::Spawned(void)
 {
     ClearEnemy();
     ResetObjectiveGoal();
+    doorUse          = {};
     m_iCuriousTime   = 0;
     m_botCmd.buttons = 0;
 }

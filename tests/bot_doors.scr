@@ -1,0 +1,94 @@
+main:
+    wait 2
+    local.bot = $player
+    println ("BOT_DOORS_PLAYER " + (isBot local.bot))
+    println ("BOT_DOORS_DEFAULT " + (getcvar "g_bot_use_doors"))
+
+    setcvar "g_bot_manualmove" "1"
+    local.goal = spawn AttractiveNode origin "2370 1231 28"
+    local.goal.stay_time = 120
+    local.goal.distance = 10000
+
+    local.door = spawn func_door model "*57" origin "2428 1271 92" angle "90" spawnflags "36" lip "-32" time "0.6"
+    wait 0.1
+    local.door lock
+    setcvar "g_bot_use_doors" "1"
+    waitthread start_on_bridge local.bot
+    setcvar "g_bot_manualmove" "0"
+    waitthread sample "locked" local.bot local.door 22 0
+
+    setcvar "g_bot_manualmove" "1"
+    local.door unlock
+    waitthread start_on_bridge local.bot
+    waitframe
+    setcvar "g_bot_manualmove" "0"
+    waitthread sample "closed" local.bot local.door 56 0
+
+    // Put the fully open leaf back across the route to exercise the use guard.
+    setcvar "g_bot_manualmove" "1"
+    local.door.origin = (2428 1271 92)
+    waitthread start_on_bridge local.bot
+    waitframe
+    setcvar "g_bot_manualmove" "0"
+    waitthread sample "open" local.bot local.door 22 0
+    local.door remove
+
+    // The thin *120 brush covers the top rung. This door slides away from the ladder.
+    setcvar "g_bot_manualmove" "1"
+    local.goal.origin = (2400 1231 28)
+    local.hatch = spawn func_door model "*120" origin "2522 1231 45" angle "90" spawnflags "36" lip "-48" time "0.5"
+    waitthread start_below local.bot
+    setcvar "g_bot_use_doors" "0"
+    setcvar "g_bot_manualmove" "0"
+    waitthread sample "disabled" local.bot local.hatch 110 0
+
+    setcvar "g_bot_manualmove" "1"
+    wait 3.2
+    waitthread start_below local.bot
+    setcvar "g_bot_use_doors" "1"
+    setcvar "g_bot_manualmove" "0"
+    // Close the hatch as soon as it starts to open so the bot has to retry.
+    waitthread sample "retry" local.bot local.hatch 110 1
+    local.hatch remove
+
+    setcvar "g_bot_manualmove" "1"
+    wait 3.2
+    local.hatch = spawn func_door model "*120" origin "2522 1231 45" angle "90" spawnflags "36" lip "-48" time "0.5"
+    waitthread start_below local.bot
+    setcvar "g_bot_manualmove" "0"
+    waitthread sample "hatch" local.bot local.hatch 110 0
+    local.hatch remove
+
+    // The top exit needs more clearance than the bot can reach with its use trace.
+    setcvar "g_bot_manualmove" "1"
+    local.hatch = spawn func_door model "*120" origin "2522 1231 132" angle "90" spawnflags "36" lip "-48" time "0.5"
+    waitthread start_below local.bot
+    setcvar "g_bot_manualmove" "0"
+    waitthread sample "out_of_reach" local.bot local.hatch 110 0
+    println "BOT_DOORS_DONE"
+end
+
+start_on_bridge local.bot:
+    local.bot.origin = (2470 1231 28)
+    local.bot.angles = (0 180 0)
+    local.bot.viewangles = (0 180 0)
+end
+
+start_below local.bot:
+    local.bot.origin = (2540 1231 -157)
+    local.bot.angles = (0 180 0)
+    local.bot.viewangles = (0 180 0)
+end
+
+sample local.scenario local.bot local.door local.count local.reclose:
+    for (local.i = 0; local.i < local.count; local.i++)
+    {
+        local.state = local.bot gettorsostate
+        local.position = local.bot.origin
+        local.sample = ("BOT_DOORS_SAMPLE " + local.scenario + " " + local.state + " " + local.position[0] + " " + local.position[2])
+        println (local.sample + " " + local.bot.useheld + " " + local.door.isOpen + " " + level.time)
+        if (local.reclose && local.bot.useheld && local.door.isOpen)
+            local.door toggledoor local.bot
+        waitframe
+    }
+end
