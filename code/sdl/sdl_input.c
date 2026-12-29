@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <stdlib.h>
 
 #include "../client/client.h"
+#include "sdl_console_composition.h"
 #include "../sys/sys_local.h"
 
 #if !SDL_VERSION_ATLEAST(2, 0, 17)
@@ -56,6 +57,7 @@ static cvar_t *in_joystickUseAnalog = NULL;
 static int vidRestartTime = 0;
 
 static int in_eventTime = 0;
+static inConsoleComposition_t consoleComposition;
 
 static SDL_Window *SDL_window = NULL;
 
@@ -1037,7 +1039,6 @@ static void IN_ProcessEvents( void )
 {
 	SDL_Event e;
 	keyNum_t key = 0;
-	static keyNum_t lastKeyDown = 0;
 
 	if( !SDL_WasInit( SDL_INIT_VIDEO ) )
 			return;
@@ -1060,20 +1061,20 @@ static void IN_ProcessEvents( void )
 				else if( keys[K_CTRL].down && key >= 'a' && key <= 'z' )
 					Com_QueueEvent( in_eventTime, SE_CHAR, CTRL(key), 0, 0, NULL );
 
-				lastKeyDown = key;
+				IN_ConsoleCompositionKeyDown( &consoleComposition, key );
 				break;
 
 			case SDL_KEYUP:
 				if( ( key = IN_TranslateSDLToQ3Key( &e.key.keysym, qfalse ) ) )
 					Com_QueueEvent( in_eventTime, SE_KEY, key, qfalse, 0, NULL );
 
-				lastKeyDown = 0;
+				IN_ConsoleCompositionKeyUp( &consoleComposition );
 				break;
 
 			case SDL_TEXTINPUT:
-				if( lastKeyDown != K_CONSOLE )
 				{
 					char *c = e.text.text;
+					int firstCharacter = 1;
 
 					// Quick and dirty UTF-8 to UTF-32 conversion
 					while( *c )
@@ -1108,16 +1109,19 @@ static void IN_ProcessEvents( void )
 
 						if( utf32 != 0 )
 						{
-							if( IN_IsConsoleKey( 0, utf32 ) )
+							inConsoleTextAction_t action = IN_ConsoleCompositionTextAction(
+								&consoleComposition, IN_IsConsoleKey( 0, utf32 ), firstCharacter );
+							firstCharacter = 0;
+							if( action == IN_CONSOLE_TEXT_TOGGLE )
 							{
 								Com_QueueEvent( in_eventTime, SE_KEY, K_CONSOLE, qtrue, 0, NULL );
 								Com_QueueEvent( in_eventTime, SE_KEY, K_CONSOLE, qfalse, 0, NULL );
 							}
-							else
+							else if( action == IN_CONSOLE_TEXT_CHARACTER )
 								Com_QueueEvent( in_eventTime, SE_CHAR, utf32, 0, 0, NULL );
 						}
-          }
-        }
+					}
+				}
 				break;
 
 			case SDL_MOUSEMOTION:
@@ -1171,6 +1175,8 @@ static void IN_ProcessEvents( void )
 				break;
 
 			case SDL_WINDOWEVENT:
+				if( e.window.event == SDL_WINDOWEVENT_FOCUS_LOST )
+					IN_ConsoleCompositionReset( &consoleComposition );
 				switch( e.window.event )
 				{
 					case SDL_WINDOWEVENT_RESIZED:
@@ -1324,6 +1330,7 @@ void IN_Init( void *windowData )
 	mouseAvailable = ( in_mouse->value != 0 );
 	IN_DeactivateMouse( Cvar_VariableIntegerValue( "r_fullscreen" ) != 0 );
 
+	IN_ConsoleCompositionReset( &consoleComposition );
 	appState = SDL_GetWindowFlags( SDL_window );
 	Cvar_SetValue( "com_unfocused",	!( appState & SDL_WINDOW_INPUT_FOCUS ) );
 	Cvar_SetValue( "com_minimized", appState & SDL_WINDOW_MINIMIZED );
