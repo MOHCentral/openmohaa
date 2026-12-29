@@ -5,11 +5,6 @@ if(NOT EXISTS "${BOT_SERVER}" OR NOT EXISTS "${BOT_GAME}")
 endif()
 
 get_filename_component(data "${BOT_DATA}" ABSOLUTE)
-file(GLOB packs "${data}/main/[Pp][Aa][Kk]*.pk3")
-if(NOT packs)
-    message(FATAL_ERROR "Point OPENMOHAA_TEST_GAME_DATA at the stock Allied Assault installation")
-endif()
-
 if(CMAKE_HOST_WIN32)
     set(temp_dir "$ENV{TEMP}")
 elseif(DEFINED ENV{TMPDIR} AND NOT "$ENV{TMPDIR}" STREQUAL "")
@@ -21,22 +16,35 @@ string(RANDOM LENGTH 16 ALPHABET 0123456789abcdef suffix)
 cmake_path(APPEND temp_dir "openmohaa-bot-grenade-${suffix}" OUTPUT_VARIABLE root)
 set(base "${root}/data")
 set(profile "${root}/profile")
-file(MAKE_DIRECTORY "${base}/main" "${profile}/main/maps/dm")
+file(MAKE_DIRECTORY "${profile}/${BOT_FOLDER}/maps/dm")
 file(CHMOD "${root}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 
-foreach(pack IN LISTS packs)
-    get_filename_component(name "${pack}" NAME)
-    string(TOLOWER "${name}" lower_name)
-    if(lower_name MATCHES "^pak([0-7]|6[a-z][a-z][a-z][a-z])\\.pk3$")
-        file(CREATE_LINK "${pack}" "${base}/main/${name}" SYMBOLIC COPY_ON_ERROR)
+set(folders main)
+set(second_grenade steilhandgranate)
+if(NOT BOT_FOLDER STREQUAL "main")
+    list(APPEND folders "${BOT_FOLDER}")
+    set(second_grenade mills_grenade)
+endif()
+foreach(folder IN LISTS folders)
+    file(MAKE_DIRECTORY "${base}/${folder}")
+    file(GLOB packs "${data}/${folder}/[Pp][Aa][Kk]*.pk3")
+    if(NOT packs)
+        message(FATAL_ERROR "No stock packs found in ${data}/${folder}")
     endif()
+    foreach(pack IN LISTS packs)
+        get_filename_component(name "${pack}" NAME)
+        string(TOLOWER "${name}" lower_name)
+        if(lower_name MATCHES "^pak([0-7]|6[a-z][a-z][a-z][a-z])[.]pk3$")
+            file(CREATE_LINK "${pack}" "${base}/${folder}/${lower_name}" SYMBOLIC COPY_ON_ERROR)
+        endif()
+    endforeach()
 endforeach()
-file(COPY_FILE "${CMAKE_CURRENT_LIST_DIR}/bot_grenade.scr" "${profile}/main/maps/dm/mohdm1.scr")
+configure_file("${CMAKE_CURRENT_LIST_DIR}/bot_grenade.scr.in" "${profile}/${BOT_FOLDER}/maps/dm/mohdm1.scr" @ONLY)
 
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env "HOME=${profile}" "${BOT_SERVER}"
         +set fs_basepath "${base}" +set fs_homepath "${profile}"
-        +set com_target_game 0 +set dedicated 1 +set net_enabled 0
+        +set com_target_game "${BOT_GAME_ID}" +set dedicated 1 +set net_enabled 0
         +set sv_gamespy 0 +set com_updatecheck_enabled 0 +set developer 1
         +set g_gametype 2 +set sv_maxclients 2 +set sv_maxbots 2 +set sv_sharedbots 0
         +set sv_numbots 2 +set g_bot_initial_spawn_delay 1
@@ -63,9 +71,9 @@ foreach(expected IN ITEMS
     "WEAPON_unarmed=none"
     "WEAPON_pistol=models/weapons/colt45.tik"
     "PISTOL_AMMO=0"
-    "WEAPON_empty_pistol=models/weapons/steilhandgranate.tik"
+    "WEAPON_empty_pistol=models/weapons/${second_grenade}.tik"
     "AMMO_BEFORE_empty_pistol=1"
-    "PROJECTILE_empty_pistol_1=models/projectiles/steilhandgranate_primary.tik"
+    "PROJECTILE_empty_pistol_1=models/projectiles/${second_grenade}_primary.tik"
     "AMMO_AFTER_empty_pistol_1=0"
     "WEAPON_melee_fallback=models/weapons/colt45.tik"
     "WEAPON_rearm=models/weapons/m1_garand.tik"
