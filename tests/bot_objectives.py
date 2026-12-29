@@ -180,6 +180,8 @@ def stock_server(server, game, data):
             "sv_maxbots": 2,
             "sv_numbots": 2,
             "sv_sharedbots": 0,
+            "g_bot0_team": "allies",
+            "g_bot1_team": "axis",
             "g_bot_weapons": "smg",
             "g_bot_objectives_debug": 1,
             "developer": 1,
