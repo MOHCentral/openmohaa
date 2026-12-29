@@ -26,6 +26,9 @@ list(APPEND COMMON_LIBRARIES
 
 if(MINGW)
     list(APPEND COMMON_LIBRARIES mingw32)
+    # windres resolves the icon paths from the build directory.
+    set_property(SOURCE ${SOURCE_DIR}/sys/win_resource.rc APPEND PROPERTY
+        INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR})
 endif()
 
 list(APPEND CLIENT_DEFINITIONS USE_ICON)
