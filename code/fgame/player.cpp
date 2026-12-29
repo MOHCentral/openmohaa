@@ -33,6 +33,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "weapon.h"
 #include "trigger.h"
 #include "scriptmaster.h"
+#include "scriptthread.h"
 #include "scriptexception.h"
 #include "navigate.h"
 #include "misc.h"
@@ -663,6 +664,16 @@ Event EV_Player_WaitForState
     "stateToWaitFor",
     "When set, the player will clear waitforplayer when this state is hit\n"
     "in the legs or torso.",
+    EV_NORMAL
+);
+Event EV_Player_WaitForPlayerState
+(
+    "waitforplayerstate",
+    EV_DEFAULT,
+    "ss",
+    "part state",
+    "Waits until the player's torso or legs enters the exact named state. "
+    "The part must be torso or legs; an already active state returns immediately.",
     EV_NORMAL
 );
 Event EV_Player_LogStats
@@ -1859,6 +1870,7 @@ CLASS_DECLARATION(Sentient, Player, "player") {
     {&EV_Player_StopWatchingActor,        &Player::StopWatchingActor            },
     {&EV_Player_SetDamageMultiplier,      &Player::SetDamageMultiplier          },
     {&EV_Player_WaitForState,             &Player::WaitForState                 },
+    {&EV_Player_WaitForPlayerState,       &Player::WaitForPlayerState           },
     {&EV_Player_LogStats,                 &Player::LogStats                     },
     {&EV_Player_TakePain,                 &Player::SetTakePain                  },
     {&EV_Player_SkipCinematic,            &Player::SkipCinematic                },
@@ -3515,6 +3527,10 @@ void Player::DoUse(Event *ev)
             Event *event = new Event(EV_Use);
             event->AddListener(this);
 
+            if ((buttons & BUTTON_USE) && hit->entity->IsSubclassOfDoor()) {
+                m_heldDoorUse.DoorUsed();
+            }
+
             hit->entity->ProcessEvent(event);
 
             if (m_pVehicle || m_pTurret) {
@@ -3536,6 +3552,10 @@ void Player::DoUse(Event *ev)
             Event *event = new Event(EV_Use);
             event->AddListener(this);
 
+            if ((buttons & BUTTON_USE) && hit->entity->IsSubclassOfDoor()) {
+                m_heldDoorUse.DoorUsed();
+            }
+
             hit->entity->ProcessEvent(event);
         }
     }
@@ -3550,6 +3570,34 @@ void Player::DoUse(Event *ev)
         } else {
             m_pVehicle->flags &= ~FL_GODMODE;
         }
+    }
+}
+
+void Player::TryHeldDoorUse()
+{
+    if (IsDead() || (g_gametype->integer != GT_SINGLE_PLAYER && IsSpectator())
+        || (edict->r.svFlags & SVF_NOCLIENT) || m_pVehicle || m_pTurret) {
+        return;
+    }
+
+    if (g_protocol >= protocol_e::PROTOCOL_MOHTA_MIN
+        && (buttons & (BUTTON_ATTACKLEFT | BUTTON_ATTACKRIGHT))) {
+        return;
+    }
+
+    int touch[MAX_GENTITIES];
+    const int num = getUseableEntities(touch, MAX_GENTITIES, true);
+    for (int i = 0; i < num; i++) {
+        gentity_t *hit = &g_entities[touch[i]];
+        if (!hit->inuse || !hit->entity || !hit->entity->IsSubclassOfDoor()) {
+            continue;
+        }
+
+        m_heldDoorUse.DoorUsed();
+        Event *event = new Event(EV_Use);
+        event->AddListener(this);
+        hit->entity->ProcessEvent(event);
+        return;
     }
 }
 
@@ -4514,6 +4562,7 @@ void Player::ClientThink(void)
     }
     server_new_buttons |= current_ucmd->buttons & ~buttons;
     buttons = current_ucmd->buttons;
+    m_heldDoorUse.ButtonChanged((buttons & BUTTON_USE) != 0);
 
     if (camera) {
         // Fixed in OPM
@@ -4543,6 +4592,13 @@ void Player::ClientThink(void)
 
         if (new_buttons & BUTTON_USE) {
             DoUse(NULL);
+        }
+        if ((buttons & BUTTON_USE) && m_heldDoorUse.ShouldTry(
+                atoi(Info_ValueForKey(client->pers.userinfo, "cl_holdusedoors")) != 0,
+                (buttons & BUTTON_USE) != 0,
+                (new_buttons & BUTTON_USE) != 0
+            )) {
+            TryHeldDoorUse();
         }
 
         moveresult = MOVERESULT_NONE;
@@ -5367,6 +5423,13 @@ void Player::TurnLegs(Event *ev)
     setAngles(angles);
 }
 
+static str PlayerStateWaitName(const char *part, const char *state)
+{
+    str name = state;
+    name.toupper();
+    return str("playerstate:") + part + ":" + name;
+}
+
 void Player::EvaluateState(State *forceTorso, State *forceLegs)
 {
     int           count;
@@ -5661,6 +5724,28 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
 
     // This is so we don't remember pain when we change to a state that has a PAIN condition
     pain = 0;
+
+    // Resume only threads waiting for a state that is actually active at the
+    // end of evaluation. Keep notifications after state and animation updates.
+    str torsoWait;
+    str legsWait;
+    if (startstate_Torso != currentState_Torso && currentState_Torso) {
+        torsoWait = PlayerStateWaitName("torso", currentState_Torso->getName());
+    }
+    if (startstate_Legs != currentState_Legs && currentState_Legs) {
+        legsWait = PlayerStateWaitName("legs", currentState_Legs->getName());
+    }
+    if (!torsoWait.length() && !legsWait.length()) {
+        return;
+    }
+
+    SafePtr<Player> self = this;
+    if (torsoWait.length()) {
+        Unregister(torsoWait);
+    }
+    if (self && legsWait.length()) {
+        self->Unregister(legsWait);
+    }
 }
 
 void Player::SelectPreviousItem(Event *ev)
@@ -8337,6 +8422,35 @@ void Player::AmmoAmountChanged(Ammo *ammo, int ammo_in_clip)
 void Player::WaitForState(Event *ev)
 {
     waitForState = ev->GetString(1);
+}
+
+void Player::WaitForPlayerState(Event *ev)
+{
+    ScriptThread *thread = Director.CurrentThread();
+    if (!thread) {
+        throw ScriptException("waitforplayerstate requires a script thread.\n");
+    }
+
+    str part = ev->GetString(1);
+    part.tolower();
+    State *current;
+    if (part == "torso") {
+        current = currentState_Torso;
+    } else if (part == "legs") {
+        current = currentState_Legs;
+    } else {
+        throw ScriptException("waitforplayerstate part must be torso or legs.\n");
+    }
+
+    str state = ev->GetString(2);
+    if (!state.length()) {
+        throw ScriptException("waitforplayerstate requires a state name.\n");
+    }
+    if (current && !state.icmp(current->getName())) {
+        return;
+    }
+
+    Register(PlayerStateWaitName(part, state), thread);
 }
 
 void Player::SetDamageMultiplier(Event *ev)

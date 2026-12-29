@@ -458,6 +458,15 @@ Event EV_ScriptThread_GetEntByEntnum // Added in 2.30
      "Gets the specified entity",
      EV_RETURN
 );
+Event EV_ScriptThread_GetMapEntity
+(
+    "getmapentity",
+    EV_CHEAT,
+    "i",
+    "map_entity_number",
+    "Gets an entity by its zero-based position in the BSP entity list, independent of client and bot slots.",
+    EV_RETURN
+);
 Event EV_ScriptThread_RemoveEnt
 (
     "removeent",
@@ -465,6 +474,14 @@ Event EV_ScriptThread_RemoveEnt
     "i",
     "ent_num",
     "Removes the specified entity."
+);
+Event EV_ScriptThread_RemoveMapEntity
+(
+    "removemapentity",
+    EV_CHEAT,
+    "i",
+    "map_entity_number",
+    "Removes an entity by its zero-based position in the BSP entity list. Does not remove runtime entities."
 );
 // Changed in OPM
 //  Allow including/excluding sub-classes
@@ -2208,7 +2225,9 @@ CLASS_DECLARATION(Listener, ScriptThread, NULL) {
     {&EV_ScriptThread_AllAIOn,                 &ScriptThread::SetAllAIOn              },
     {&EV_ScriptThread_KillEnt,                 &ScriptThread::KillEnt                 },
     {&EV_ScriptThread_GetEntByEntnum,          &ScriptThread::GetEntByEntnum          },
+    {&EV_ScriptThread_GetMapEntity,            &ScriptThread::GetMapEntity            },
     {&EV_ScriptThread_RemoveEnt,               &ScriptThread::RemoveEnt               },
+    {&EV_ScriptThread_RemoveMapEntity,         &ScriptThread::RemoveMapEntity         },
     {&EV_ScriptThread_KillClass,               &ScriptThread::KillClass               },
     {&EV_ScriptThread_RemoveClass,             &ScriptThread::RemoveClass             },
     {&EV_ScriptThread_SetLightStyle,           &ScriptThread::SetLightStyle           },
@@ -3507,6 +3526,32 @@ void ScriptThread::GetEntByEntnum(Event *ev)
     ev->AddEntity(ent);
 }
 
+static Entity *FindMapEntity(int mapEntityNum)
+{
+    if (mapEntityNum == 0) {
+        return world;
+    }
+
+    for (int i = game.maxclients; i < globals.num_entities; ++i) {
+        gentity_t *edict = &g_entities[i];
+        if (edict->inuse && edict->entity && edict->entity->mapEntityNum == mapEntityNum) {
+            return edict->entity;
+        }
+    }
+
+    return NULL;
+}
+
+void ScriptThread::GetMapEntity(Event *ev)
+{
+    int mapEntityNum = ev->GetInteger(1);
+    if (mapEntityNum < 0) {
+        throw ScriptException("Map entity number must be non-negative.\n");
+    }
+
+    ev->AddEntity(FindMapEntity(mapEntityNum));
+}
+
 void ScriptThread::RemoveEnt(Event *ev)
 {
     int     num;
@@ -3529,6 +3574,19 @@ void ScriptThread::RemoveEnt(Event *ev)
     }
 
     ent->PostEvent(EV_Remove, 0);
+}
+
+void ScriptThread::RemoveMapEntity(Event *ev)
+{
+    int mapEntityNum = ev->GetInteger(1);
+    if (mapEntityNum <= 0) {
+        throw ScriptException("Map entity number must be greater than zero.\n");
+    }
+
+    Entity *ent = FindMapEntity(mapEntityNum);
+    if (ent) {
+        ent->PostEvent(EV_Remove, 0);
+    }
 }
 
 void ScriptThread::KillClass(Event *ev)

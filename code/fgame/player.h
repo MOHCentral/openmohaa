@@ -38,6 +38,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "vehicle.h"
 #include "dm_manager.h"
 #include "scriptdelegate.h"
+#include "player_held_use.h"
 
 extern Event EV_Player_EndLevel;
 extern Event EV_Player_GiveCheat;
@@ -185,6 +186,7 @@ private:
     int buttons;
     int new_buttons;
     int server_new_buttons;
+    PlayerHeldDoorUse m_heldDoorUse;
 
     float respawn_time;
     int   last_attack_button;
@@ -569,6 +571,7 @@ public:
     void GetViewangles(Event *ev);
 
     void DoUse(Event *ev);
+    void TryHeldDoorUse();
     void Obituary(Entity *attacker, Entity *inflictor, int meansofdeath, int iLocation);
     void Killed(Event *ev) override;
     void Dead(Event *ev);
@@ -782,6 +785,7 @@ public:
     void AmmoAmountChanged(Ammo *ammo, int inclip = 0) override;
 
     void WaitForState(Event *ev);
+    void WaitForPlayerState(Event *ev);
     void SkipCinematic(Event *ev);
     void SetDamageMultiplier(Event *ev);
     void LogStats(Event *ev);
@@ -1062,6 +1066,9 @@ inline void Player::Archive(Archiver& arc)
     arc.ArchiveVector(&m_vViewAng);
 
     arc.ArchiveInteger(&buttons);
+    if (arc.Loading()) {
+        m_heldDoorUse.Restore((buttons & BUTTON_USE) != 0);
+    }
     arc.ArchiveInteger(&new_buttons);
     arc.ArchiveInteger(&server_new_buttons);
     arc.ArchiveFloat(&respawn_time);
