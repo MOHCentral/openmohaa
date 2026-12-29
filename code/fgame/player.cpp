@@ -7427,6 +7427,10 @@ void Player::UpdateStats(void)
             } else if (GetTeam() == TEAM_ALLIES) {
                 vObjectiveLocation = level.m_vAlliedObjectiveLocation;
             }
+            if (g_gametype->integer == GT_TOW) {
+                // Resolve the selected target each frame so moving objectives stay current.
+                g_TOWObjectiveMan.GetCurrentObjectiveLocation(GetTeam(), vObjectiveLocation);
+            }
         } else {
             vObjectiveLocation = level.m_vObjectiveLocation;
         }
