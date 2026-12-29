@@ -357,6 +357,11 @@ void SV_SetUserinfo( int index, const char *val ) {
 		val = "";
 	}
 
+	// Game-side overrides must keep the same private-field boundary.
+	char userinfo[MAX_INFO_STRING];
+	Q_strncpyz(userinfo, val, sizeof(userinfo));
+	SV_StripNamePassword(userinfo);
+	val = userinfo;
 	Q_strncpyz( svs.clients[index].userinfo, val, sizeof( svs.clients[ index ].userinfo ) );
 	Q_strncpyz( svs.clients[index].name, Info_ValueForKey( val, "name" ), sizeof(svs.clients[index].name) );
 }
@@ -1150,6 +1155,7 @@ void SV_Init (void)
 	sv_strictAuth = Cvar_Get ("sv_strictAuth", "1", CVAR_ARCHIVE );
 #endif
 	sv_banFile = Cvar_Get("sv_banFile", "serverbans.dat", CVAR_ARCHIVE);
+	SV_NameFilterInit();
 
     // Added in OPM
     sv_logContext = Cvar_Get("sv_logContext", "1", 0);
