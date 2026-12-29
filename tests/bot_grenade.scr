@@ -1,0 +1,159 @@
+main:
+    level waittill spawn
+    wait 4
+    // Two client slots followed by two dedicated bot slots.
+    local.thrower = getentity 2
+    local.target = getentity 3
+    if (!(isBot local.thrower) || !(isBot local.target) || local.thrower.dmteam == local.target.dmteam)
+        waitthread fail "expected two bots on opposing teams"
+
+    local.thrower setspeed 0
+    local.thrower nodamage
+    local.target freezecontrols 1
+    local.target nodamage
+    local.target takeall
+    local.target hide
+
+    // Keep the bots in a clear lane while changing their inventories.
+    local.thrower.origin = (0 1755.253 128.125) - (940.917 0 0)
+    local.target.origin = local.thrower.origin + (400 0 0)
+    local.thrower.velocity = (0 0 0)
+    local.target.velocity = (0 0 0)
+
+    setcvar "g_bot_manualmove" "1"
+    local.thrower takeall
+    local.thrower weapon "weapons/colt45.tik"
+    local.thrower weapon "weapons/m1_garand.tik"
+    local.thrower weapon "weapons/m2frag_grenade.tik"
+    // Let each weapon grant its starting ammo before the bot picks one.
+    wait 0.15
+    setcvar "g_bot_manualmove" "0"
+    waitthread expect_weapon local.thrower "models/weapons/m1_garand.tik" "loaded"
+
+    local.thrower takeall
+    local.thrower weapon "weapons/m2frag_grenade.tik"
+    local.frag = waitthread expect_weapon local.thrower "models/weapons/m2frag_grenade.tik" "grenade_only"
+    waitthread throw_grenades local.thrower local.target local.frag "grenade_only" 2
+    waitthread expect_weapon local.thrower "none" "unarmed"
+
+    setcvar "g_bot_manualmove" "1"
+    local.thrower takeall
+    local.thrower weapon "weapons/colt45.tik"
+    local.thrower weapon "weapons/steilhandgranate.tik"
+    wait 0.15
+    setcvar "g_bot_manualmove" "0"
+    local.pistol = waitthread expect_weapon local.thrower "models/weapons/colt45.tik" "pistol"
+    local.pistol ammo_in_clip 0
+    local.thrower take "pistol"
+    local.pistol clip_fill
+    println ("BOT_GRENADE_PISTOL_AMMO=" + level.playerammo_pistol)
+    local.stick = waitthread expect_weapon local.thrower "models/weapons/steilhandgranate.tik" "empty_pistol"
+    waitthread throw_grenades local.thrower local.target local.stick "empty_pistol" 1
+    waitthread expect_weapon local.thrower "models/weapons/colt45.tik" "melee_fallback"
+
+    local.thrower weapon "weapons/m1_garand.tik"
+    waitthread expect_weapon local.thrower "models/weapons/m1_garand.tik" "rearm"
+    println "BOT_GRENADE_DONE"
+    stuffcmd "quit"
+end
+
+expect_weapon local.player local.expected local.stage:
+    for (local.frame = 0; local.frame < 60; local.frame++)
+    {
+        local.weapon = local.player getactiveweap 0
+        local.model = "none"
+        if (local.weapon != NULL)
+            local.model = local.weapon.model
+        if (local.model == local.expected)
+        {
+            println ("BOT_GRENADE_WEAPON_" + local.stage + "=" + local.model)
+            end local.weapon
+        }
+        waitframe
+    }
+    waitthread fail (local.stage + " expected " + local.expected + ", active " + local.model)
+end
+
+throw_grenades local.thrower local.target local.weapon local.stage local.count:
+    local.weapon ammo_in_clip 0
+    local.thrower take "grenade"
+    local.thrower ammo "grenade" local.count
+    local.weapon clip_fill
+    println ("BOT_GRENADE_AMMO_BEFORE_" + local.stage + "=" + level.playerammo_grenade)
+
+    local.thrower freezecontrols 1
+    local.target show
+    // Let the bot acquire the visible target before enabling its attack input.
+    for (local.frame = 0; local.frame < 4; local.frame++)
+    {
+        local.thrower.angles = (0 25 0)
+        local.thrower.viewangles = (0 25 0)
+        waitframe
+    }
+    if (!(sighttrace (local.thrower.origin + (0 0 64)) (local.target.origin + (0 0 64)) 1))
+        waitthread fail (local.stage + " has no clear line of sight")
+    local.thrower freezecontrols 0
+
+    local.projectile = NULL
+    for (local.number = 1; local.number <= local.count; local.number++)
+        local.projectile = waitthread observe_throw local.thrower local.target local.projectile (local.stage + "_" + local.number)
+
+    local.target hide
+    // Wait for this projectile to expire before changing the loadout.
+    for (local.frame = 0; local.frame < 90 && local.projectile != NULL; local.frame++)
+        waitframe
+    if (local.projectile != NULL)
+        waitthread fail (local.stage + " projectile did not expire")
+end
+
+observe_throw local.thrower local.target local.previous local.stage:
+    local.projectile = NULL
+    for (local.frame = 0; local.frame < 90 && local.projectile == NULL; local.frame++)
+    {
+        for (local.i = 1; local.i <= $projectile.size; local.i++)
+        {
+            local.candidate = $projectile[local.i]
+            if (local.candidate != local.previous && local.candidate.owner == local.thrower)
+            {
+                local.projectile = local.candidate
+                break
+            }
+        }
+        if (local.projectile == NULL)
+            waitframe
+    }
+    if (local.projectile == NULL)
+        waitthread fail (local.stage + " did not throw, torso " + (local.thrower gettorsostate) + ", ammo " + level.playerammo_grenade)
+    println ("BOT_GRENADE_PROJECTILE_" + local.stage + "=" + local.projectile.model)
+
+    local.bearing = local.target.origin - local.projectile.origin
+    local.direction = local.projectile.velocity
+    local.bearing[2] = 0
+    local.direction[2] = 0
+    local.alignment = vector_dot (vector_normalize local.bearing) (vector_normalize local.direction)
+    println ("BOT_GRENADE_AIM_" + local.stage + "=" + local.alignment)
+    if (local.alignment < 0.98)
+        waitthread fail (local.stage + " launched away from the target")
+
+    local.nearTarget = 0
+    for (local.frame = 0; local.frame < 25 && local.projectile != NULL; local.frame++)
+    {
+        local.distance = vector_length (local.projectile.origin - (local.target.origin + (0 0 40)))
+        if (local.distance < 96)
+        {
+            local.nearTarget = 1
+            println ("BOT_GRENADE_DISTANCE_" + local.stage + "=" + local.distance)
+            break
+        }
+        waitframe
+    }
+    if (!local.nearTarget)
+        waitthread fail (local.stage + " never passed near the target")
+    println ("BOT_GRENADE_AMMO_AFTER_" + local.stage + "=" + level.playerammo_grenade)
+end local.projectile
+
+fail local.message:
+    println ("BOT_GRENADE_FAIL=" + local.message)
+    stuffcmd "quit"
+    wait 1
+end
