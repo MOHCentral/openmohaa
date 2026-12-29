@@ -594,7 +594,7 @@ static void SV_RehashBans_f(void)
 {
 	int index, filelen;
 	fileHandle_t readfrom;
-	char *textbuf, *curpos, *maskpos, *newlinepos, *endpos, *reasonpos;
+	char *textbuf, *curpos, *newlinepos, *endpos;
 	char filepath[MAX_QPATH];
 	
 	serverBansCount = 0;
@@ -620,62 +620,17 @@ static void SV_RehashBans_f(void)
 		
 		endpos = textbuf + filelen;
 		
-		for(index = 0; index < SERVER_MAXBANS && curpos + 2 < endpos; index++)
-		{
-			// find the end of the address string
-			for(maskpos = curpos + 2; maskpos < endpos && *maskpos != ' '; maskpos++);
-			
-			if(maskpos + 1 >= endpos)
+		index = 0;
+		while (index < SERVER_MAXBANS && curpos < endpos) {
+			newlinepos = memchr(curpos, '\n', endpos - curpos);
+			if (!newlinepos)
 				break;
-
-			*maskpos = '\0';
-			maskpos++;
-			
-			// find the end of the subnet specifier
-			for(newlinepos = maskpos; newlinepos < endpos && *newlinepos != '\n' && *newlinepos != ':'; newlinepos++);
-			
-			if(newlinepos >= endpos)
-				break;
-			
-			if(*newlinepos == ':') {
-				// We have a reason
-				*newlinepos = '\0';
-				reasonpos = newlinepos + 1;
-				
-				// Find the end of the reason string
-				for(newlinepos = reasonpos; newlinepos < endpos && *newlinepos != '\n'; newlinepos++);
-				
-				if(newlinepos >= endpos)
-					break;
-				
-				*newlinepos = '\0';
-				Q_strncpyz(serverBans[index].reason, reasonpos, sizeof(serverBans[index].reason));
-			} else {
-				// No reason
-				*newlinepos = '\0';
-				serverBans[index].reason[0] = '\0';
-			}
-			
-			if(NET_StringToAdr(curpos + 2, &serverBans[index].ip, NA_UNSPEC))
-			{
-				serverBans[index].isexception = (curpos[0] != '0');
-				serverBans[index].subnet = atoi(maskpos);
-				
-				if(serverBans[index].ip.type == NA_IP &&
-				   (serverBans[index].subnet < 1 || serverBans[index].subnet > 32))
-				{
-					serverBans[index].subnet = 32;
-				}
-				else if(serverBans[index].ip.type == NA_IP6 &&
-					(serverBans[index].subnet < 1 || serverBans[index].subnet > 128))
-				{
-					serverBans[index].subnet = 128;
-				}
-			}
-			
+			*newlinepos = '\0';
+			if (SV_ParseBanLine(&serverBans[index], curpos))
+				index++;
 			curpos = newlinepos + 1;
 		}
-			
+
 		serverBansCount = index;
 		
 		Z_Free(textbuf);
@@ -703,20 +658,10 @@ static void SV_WriteBans(void)
 	if((writeto = FS_BaseDir_FOpenFileWrite_HomeState(filepath)))
 	{
 		char writebuf[128 + MAX_REASON_LENGTH];
-		serverBan_t *curban;
-		
+
 		for(index = 0; index < serverBansCount; index++)
 		{
-			curban = &serverBans[index];
-			
-			if(curban->reason[0]) {
-				Com_sprintf(writebuf, sizeof(writebuf), "%d %s %d:%s\n",
-						curban->isexception, NET_AdrToString(curban->ip), curban->subnet, curban->reason);
-			} else {
-				Com_sprintf(writebuf, sizeof(writebuf), "%d %s %d\n",
-						curban->isexception, NET_AdrToString(curban->ip), curban->subnet);
-			}
-			
+			SV_FormatBan(&serverBans[index], writebuf, sizeof(writebuf), qtrue);
 			FS_Write(writebuf, strlen(writebuf), writeto);
 		}
 
@@ -724,424 +669,184 @@ static void SV_WriteBans(void)
 	}
 }
 
-/*
-==================
-SV_DelBanEntryFromList
-
-Remove a ban or an exception from the list.
-==================
-*/
-
-static qboolean SV_DelBanEntryFromList(int index)
-{
-	if(index == serverBansCount - 1)
-		serverBansCount--;
-	else if(index < ARRAY_LEN(serverBans) - 1)
-	{
-		memmove(serverBans + index, serverBans + index + 1, (serverBansCount - index - 1) * sizeof(*serverBans));
-		serverBansCount--;
-	}
-	else
-		return qtrue;
-
-	return qfalse;
-}
-
-/*
-==================
-SV_ParseCIDRNotation
-
-Parse a CIDR notation type string and return a netadr_t and suffix by reference
-==================
-*/
-
-static qboolean SV_ParseCIDRNotation(netadr_t *dest, int *mask, char *adrstr)
-{
-	char *suffix;
-	
-	suffix = strchr(adrstr, '/');
-	if(suffix)
-	{
-		*suffix = '\0';
-		suffix++;
-	}
-
-	if(!NET_StringToAdr(adrstr, dest, NA_UNSPEC))
-		return qtrue;
-
-	if(suffix)
-	{
-		*mask = atoi(suffix);
-		
-		if(dest->type == NA_IP)
-		{
-			if(*mask < 1 || *mask > 32)
-				*mask = 32;
-		}
-		else
-		{
-			if(*mask < 1 || *mask > 128)
-				*mask = 128;
-		}
-	}
-	else if(dest->type == NA_IP)
-		*mask = 32;
-	else
-		*mask = 128;
-	
-	return qfalse;
-}
-
-/*
-==================
-SV_AddBanToList
-
-Ban a user from being able to play on this server based on his ip address.
-==================
-*/
-
 static void SV_AddBanToList(qboolean isexception)
 {
-	char *banstring;
-	char *reason = NULL;
-	char addy2[NET_ADDRSTRMAXLEN];
-	netadr_t ip;
-	int index, argc, mask;
-	serverBan_t *curban;
-	client_t *cl = NULL;
-	qboolean isdigit_only;
-	
-	// make sure server is running
-	if ( !com_sv_running->integer ) {
-		Com_Printf( "Server is not running.\n" );
+	serverBan_t ban = {0};
+	const char *command = Cmd_Argv(0);
+	const char *target = Cmd_Argv(1);
+	qboolean byIP = !Q_stricmp(command, "banip") || !Q_stricmp(command, "banipr");
+	qboolean byID = !Q_stricmp(command, "banid") || !Q_stricmp(command, "banidr");
+	qboolean withReason = !Q_stricmp(command, "banipr") || !Q_stricmp(command, "banidr");
+	int reasonArg = 2;
+	char address[NET_ADDRSTRMAXLEN + 5];
+
+	if (!com_sv_running->integer) {
+		Com_Printf("Server is not running.\n");
 		return;
 	}
-
-	argc = Cmd_Argc();
-	
-	if ( argc < 2 )
-	{
-		Com_Printf ("Usage: %s (ip[/subnet] | clientnum [subnet] [reason])\n", Cmd_Argv(0));
-		return;
-	}
-
-	if(serverBansCount >= ARRAY_LEN(serverBans))
-	{
-		Com_Printf ("Error: Maximum number of bans/exceptions exceeded.\n");
-		return;
-	}
-
-	banstring = Cmd_Argv(1);
-	
-	// Get optional reason - can be at arg 2 for IP bans or arg 3 for client num bans
-	if(strchr(banstring, '.') || strchr(banstring, ':'))
-	{
-		// IP address ban 
-		if(argc >= 3) {
-			reason = Cmd_ArgsFrom(2);
-		}
-
-		if(SV_ParseCIDRNotation(&ip, &mask, banstring))
-		{
-			Com_Printf("Error: Invalid address %s\n", banstring);
+	if (byIP || byID) {
+		if (!*target || (withReason ? !*Cmd_Argv(2) : Cmd_Argc() != 2)) {
+			Com_Printf("Usage: %s %s%s\n", command, byID ? "clientnum" : "ip[/subnet]", withReason ? " reason" : "");
 			return;
 		}
-	}
-	else
-	{
-		// client num ban
-		cl = SV_GetPlayerByNum();
-
-		if ( !cl )
-		{
-			Com_Printf("Error: Playernum %s does not exist.\n", Cmd_Argv(1));
-			return;
-		}
-		
-		ip = cl->netchan.remoteAddress;
-		
-		if(argc >= 3)
-		{
-			// Check if second argument is all digits (CIDR notation)
-			isdigit_only = qtrue;
-			for(index = 0; Cmd_Argv(2)[index]; index++) {
-				if(Cmd_Argv(2)[index] < '0' || Cmd_Argv(2)[index] > '9') {
-					isdigit_only = qfalse;
-					break;
-				}
-			}
-			
-			if(isdigit_only) {
-				// Second arg is CIDR mask
-				mask = atoi(Cmd_Argv(2));
-			
-				if(ip.type == NA_IP)
-				{
-					if(mask < 1 || mask > 32)
-						mask = 32;
-				}
-				else
-				{
-					if(mask < 1 || mask > 128)
-						mask = 128;
-				}
-
-				// Get optional reason after subnet
-				if(argc >= 4) {
-					reason = Cmd_ArgsFrom(3);
-				}
-			} else {
-				// Second arg is start of reason
-				reason = Cmd_ArgsFrom(2);
-				mask = (ip.type == NA_IP6) ? 128 : 32;
-			}
-		}
-		else {
-			mask = (ip.type == NA_IP6) ? 128 : 32;
-		}
-	}
-
-	if(ip.type != NA_IP && ip.type != NA_IP6)
-	{
-		Com_Printf("Error: Can ban players connected via the internet only.\n");
+	} else if (Cmd_Argc() < 2) {
+		Com_Printf("Usage: %s (ip[/subnet] | clientnum [subnet]) [reason]\n", command);
 		return;
 	}
 
-	// first check whether a conflicting ban exists that would supersede the new one.
-	for(index = 0; index < serverBansCount; index++)
-	{
-		curban = &serverBans[index];
-		
-		if(curban->subnet <= mask)
-		{
-			if((curban->isexception || !isexception) && NET_CompareBaseAdrMask(curban->ip, ip, curban->subnet))
-			{
-				Q_strncpyz(addy2, NET_AdrToString(ip), sizeof(addy2));
-				
-				Com_Printf("Error: %s %s/%d supersedes %s %s/%d\n", curban->isexception ? "Exception" : "Ban",
-					   NET_AdrToString(curban->ip), curban->subnet,
-					   isexception ? "exception" : "ban", addy2, mask);
-				return;
-			}
-		}
-		if(curban->subnet >= mask)
-		{
-			if(!curban->isexception && isexception && NET_CompareBaseAdrMask(curban->ip, ip, mask))
-			{
-				Q_strncpyz(addy2, NET_AdrToString(curban->ip), sizeof(addy2));
-			
-				Com_Printf("Error: %s %s/%d supersedes already existing %s %s/%d\n", isexception ? "Exception" : "Ban",
-					   NET_AdrToString(ip), mask,
-					   curban->isexception ? "exception" : "ban", addy2, curban->subnet);
-				return;
-			}
-		}
+	if (serverBansCount >= SERVER_MAXBANS) {
+		Com_Printf("Error: Maximum number of bans/exceptions exceeded.\n");
+		return;
 	}
 
-	// now delete bans that are superseded by the new one
-	index = 0;
-	while(index < serverBansCount)
-	{
-		curban = &serverBans[index];
-		
-		if(curban->subnet > mask && (!curban->isexception || isexception) && NET_CompareBaseAdrMask(curban->ip, ip, mask))
-			SV_DelBanEntryFromList(index);
-		else
-			index++;
-	}
-
-	serverBans[serverBansCount].ip = ip;
-	serverBans[serverBansCount].subnet = mask;
-	serverBans[serverBansCount].isexception = isexception;
-	
-	if(reason) {
-		Q_strncpyz(serverBans[serverBansCount].reason, reason, sizeof(serverBans[serverBansCount].reason));
+	if (byIP || (!byID && strpbrk(target, ".:*"))) {
+		if (!SV_ParseBanAddress(&ban, target, byIP)) {
+			Com_Printf("Error: Invalid address %s\n", target);
+			return;
+		}
 	} else {
-		serverBans[serverBansCount].reason[0] = '\0';
-	}
-	
-	serverBansCount++;
-	
-	SV_WriteBans();
+		int slot = SV_ParseBanNumber(target, svs.iNumClients - 1);
+		if (slot < 0 || svs.clients[slot].state < CS_CONNECTED) {
+			Com_Printf("Error: Playernum %s does not exist.\n", target);
+			return;
+		}
+		ban.ip = svs.clients[slot].netchan.remoteAddress;
+		if (ban.ip.type != NA_IP && ban.ip.type != NA_IP6) {
+			Com_Printf("Error: Can ban players connected via the internet only.\n");
+			return;
+		}
 
-	// Find and kick any connected clients matching the banned IP
-	for(index = 0; index < svs.iNumClients; index++) {
+		// Only the stock clientnum syntax has a subnet argument. For banidr
+		// even a numeric reason must never widen the ban to a subnet.
+		const char *arg = Cmd_Argv(2);
+		if (!byID && *arg && strspn(arg, "0123456789") == strlen(arg)) {
+			SV_SetBanPrefix(&ban, SV_ParseBanNumber(arg, 128));
+			reasonArg++;
+		} else {
+			SV_SetBanPrefix(&ban, 0);
+		}
+	}
+
+	ban.isexception = isexception;
+	if (Cmd_Argc() > reasonArg) {
+		Q_strncpyz(ban.reason, Cmd_ArgsFrom(reasonArg), sizeof(ban.reason));
+		// Reasons are written on one line and sent in quoted server commands.
+		if (strpbrk(ban.reason, "\"\r\n")) {
+			Com_Printf("Error: Invalid ban reason.\n");
+			return;
+		}
+	}
+
+	SV_FormatBan(&ban, address, sizeof(address), qfalse);
+	if (!SV_InsertBan(&ban)) {
+		Com_Printf("Error: %s conflicts with an existing ban or exception.\n", address);
+		return;
+	}
+	SV_WriteBans();
+	Com_Printf("Added %s: %s%s%s\n", isexception ? "ban exception" : "ban", address,
+		ban.reason[0] ? " with reason: " : "", ban.reason);
+
+	if (isexception)
+		return;
+
+	for (int index = 0; index < svs.iNumClients; index++) {
 		client_t *kickcl = &svs.clients[index];
-		
-		if(!kickcl->state)
+		const netadr_t *remote = &kickcl->netchan.remoteAddress;
+
+		if (kickcl->state < CS_CONNECTED || !SV_BanMatches(&ban, remote) || !SV_FindBan(remote))
 			continue;
 
-		if ( NET_CompareBaseAdrMask(kickcl->netchan.remoteAddress, ip, mask) ) {
-			if ( reason ) {
-				SV_NET_OutOfBandPrint(&svs.netprofile, kickcl->netchan.remoteAddress,
-					"droperror\nYou have been banned from this server for:\n%s", reason);
-				
-				SV_SendServerCommand(NULL, "print \"" HUD_MESSAGE_WHITE "%s was banned for %s\n\"", kickcl->name, reason);
-				
-				SV_DropClient(kickcl, va("was banned for %s", reason));
-			} else {
-				SV_NET_OutOfBandPrint(&svs.netprofile, kickcl->netchan.remoteAddress,
-					"droperror\nYou have been banned from this server");
-
-				SV_SendServerCommand(NULL, "print \"" HUD_MESSAGE_WHITE "%s was banned\n\"", kickcl->name);
-				
-				SV_DropClient(kickcl, "was banned");
-			}
-			kickcl->lastPacketTime = svs.time;
+		if (ban.reason[0]) {
+			SV_NET_OutOfBandPrint(&svs.netprofile, *remote,
+				"droperror\nYou have been banned from this server for:\n%s", ban.reason);
+			SV_DropClient(kickcl, va("was banned for %s", ban.reason));
+		} else {
+			SV_NET_OutOfBandPrint(&svs.netprofile, *remote, "droperror\nYou have been banned from this server");
+			SV_DropClient(kickcl, "was banned");
 		}
+		kickcl->lastPacketTime = svs.time;
 	}
-
-	Com_Printf("Added %s: %s/%d%s%s\n", isexception ? "ban exception" : "ban",
-			NET_AdrToString(ip), mask,
-			reason ? " with reason: " : "",
-			reason ? reason : "");
 }
-
-/*
-==================
-SV_DelBanFromList
-
-Remove a ban or an exception from the list.
-==================
-*/
 
 static void SV_DelBanFromList(qboolean isexception)
 {
-	int index, count = 0, todel, mask;
-	netadr_t ip;
-	char *banstring;
-	
-	// make sure server is running
-	if ( !com_sv_running->integer ) {
-		Com_Printf( "Server is not running.\n" );
+	const char *target = Cmd_Argv(1);
+	qboolean exact = !Q_stricmp(Cmd_Argv(0), "unbanip");
+	serverBan_t filter;
+	int number = 0, count = 0;
+
+	if (!com_sv_running->integer) {
+		Com_Printf("Server is not running.\n");
 		return;
 	}
-	
-	if(Cmd_Argc() != 2)
-	{
-		Com_Printf ("Usage: %s (ip[/subnet] | num)\n", Cmd_Argv(0));
+	if (Cmd_Argc() != 2) {
+		Com_Printf("Usage: %s ip[/subnet]%s\n", Cmd_Argv(0), exact ? "" : " | num");
 		return;
 	}
 
-	banstring = Cmd_Argv(1);
-	
-	if(strchr(banstring, '.') || strchr(banstring, ':'))
-	{
-		serverBan_t *curban;
-		
-		if(SV_ParseCIDRNotation(&ip, &mask, banstring))
-		{
-			Com_Printf("Error: Invalid address %s\n", banstring);
+	if (exact || strpbrk(target, ".:*")) {
+		if (!SV_ParseBanAddress(&filter, target, exact)) {
+			Com_Printf("Error: Invalid address %s\n", target);
 			return;
 		}
-		
-		index = 0;
-		
-		while(index < serverBansCount)
-		{
-			curban = &serverBans[index];
-			
-			if(curban->isexception == isexception		&&
-			   curban->subnet >= mask 			&&
-			   NET_CompareBaseAdrMask(curban->ip, ip, mask))
-			{
-				Com_Printf("Deleting %s %s/%d\n",
-					   isexception ? "exception" : "ban",
-					   NET_AdrToString(curban->ip), curban->subnet);
-					   
-				SV_DelBanEntryFromList(index);
-			}
-			else
-				index++;
-		}
-	}
-	else
-	{
-		todel = atoi(Cmd_Argv(1));
-
-		if(todel < 1 || todel > serverBansCount)
-		{
+		filter.isexception = isexception;
+	} else {
+		number = SV_ParseBanNumber(target, serverBansCount);
+		if (number < 1) {
 			Com_Printf("Error: Invalid ban number given\n");
 			return;
 		}
-	
-		for(index = 0; index < serverBansCount; index++)
-		{
-			if(serverBans[index].isexception == isexception)
-			{
-				count++;
-			
-				if(count == todel)
-				{
-					Com_Printf("Deleting %s %s/%d\n",
-					   isexception ? "exception" : "ban",
-					   NET_AdrToString(serverBans[index].ip), serverBans[index].subnet);
-
-					SV_DelBanEntryFromList(index);
-
-					break;
-				}
-			}
-		}
 	}
-	
+
+	for (int i = 0; i < serverBansCount;) {
+		const serverBan_t *entry = &serverBans[i];
+		if (entry->isexception != isexception ||
+			(number ? ++count != number : !SV_BanDeletionMatches(&filter, entry, exact))) {
+			i++;
+			continue;
+		}
+		char address[NET_ADDRSTRMAXLEN + 5];
+		SV_FormatBan(entry, address, sizeof(address), qfalse);
+		Com_Printf("Deleting %s %s\n", isexception ? "exception" : "ban", address);
+		SV_RemoveBan(i);
+		if (number)
+			break;
+	}
 	SV_WriteBans();
 }
 
-
-/*
-==================
-SV_ListBans_f
-
-List all bans and exceptions on console
-==================
-*/
-
 static void SV_ListBans_f(void)
 {
-	int index, count;
-	serverBan_t *ban;
+	qboolean ipsOnly = !Q_stricmp(Cmd_Argv(0), "listips");
+	int start = 0, end = SERVER_MAXBANS;
 
-	// make sure server is running
-	if ( !com_sv_running->integer ) {
-		Com_Printf( "Server is not running.\n" );
+	if (!com_sv_running->integer) {
+		Com_Printf("Server is not running.\n");
 		return;
 	}
-	
-	// List all bans
-	for(index = count = 0; index < serverBansCount; index++)
-	{
-		ban = &serverBans[index];
-		if(!ban->isexception)
-		{
-			count++;
 
-			Com_Printf("Ban #%d: %s/%d", count,
-					NET_AdrToString(ban->ip), ban->subnet);
-					
-			if(ban->reason[0]) {
-				Com_Printf(" - Reason: %s", ban->reason);
-			}
-			
-			Com_Printf("\n");
+	if (ipsOnly && Cmd_Argc() > 1) {
+		int page = SV_ParseBanNumber(Cmd_Argv(1), BAN_MAX_PAGES);
+		if (Cmd_Argc() != 2 || page < 1) {
+			Com_Printf("Usage: listips [page 1-%d]\n", BAN_MAX_PAGES);
+			return;
 		}
+		start = (page - 1) * BANS_PER_PAGE;
+		end = start + BANS_PER_PAGE;
 	}
-	// List all exceptions
-	for(index = count = 0; index < serverBansCount; index++)
-	{
-		ban = &serverBans[index];
-		if(ban->isexception)
-		{
-			count++;
 
-			Com_Printf("Except #%d: %s/%d", count,
-					NET_AdrToString(ban->ip), ban->subnet);
-					
-			if(ban->reason[0]) {
-				Com_Printf(" - Reason: %s", ban->reason);
-			}
-			
-			Com_Printf("\n");
+	// Keep the same numbering as bandel and exceptdel, including on later pages.
+	for (int exceptions = 0; exceptions < (ipsOnly ? 1 : 2); exceptions++) {
+		int count = 0;
+		for (int i = 0; i < serverBansCount && count < end; i++) {
+			const serverBan_t *ban = &serverBans[i];
+			char address[NET_ADDRSTRMAXLEN + 5];
+
+			if (ban->isexception != exceptions || ++count <= start)
+				continue;
+			SV_FormatBan(ban, address, sizeof(address), qfalse);
+			Com_Printf("%s #%d: %s%s%s\n", exceptions ? "Except" : "Ban", count, address,
+				ban->reason[0] ? " - Reason: " : "", ban->reason);
 		}
 	}
 }
@@ -1959,6 +1664,12 @@ void SV_AddOperatorCommands(void) {
 	Cmd_AddCommand("bandel", SV_BanDel_f);
 	Cmd_AddCommand("exceptdel", SV_ExceptDel_f);
 	Cmd_AddCommand("flushbans", SV_FlushBans_f);
+	Cmd_AddCommand("banip", SV_BanAddr_f);
+	Cmd_AddCommand("banipr", SV_BanAddr_f);
+	Cmd_AddCommand("banid", SV_BanAddr_f);
+	Cmd_AddCommand("banidr", SV_BanAddr_f);
+	Cmd_AddCommand("unbanip", SV_BanDel_f);
+	Cmd_AddCommand("listips", SV_ListBans_f);
 	
 	Cmd_AddCommand("difficultyEasy", SV_EasyMode_f);
 	Cmd_AddCommand("difficultyMedium", SV_MediumMode_f);

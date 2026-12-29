@@ -52,6 +52,7 @@ set(SYSTEM_SOURCES
 set(SERVER_SOURCES
     ${SOURCE_DIR}/server/sv_admin.c
     ${SOURCE_DIR}/server/sv_admin_hash.c
+    ${SOURCE_DIR}/server/sv_ban_wildcard.c
     ${SOURCE_DIR}/server/sv_client.c
     ${SOURCE_DIR}/server/sv_ccmds.c
     ${SOURCE_DIR}/server/sv_game.c
