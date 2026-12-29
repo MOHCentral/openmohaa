@@ -55,7 +55,6 @@ static qboolean qconsole_attrib_valid = qfalse;
 static qboolean qconsole_ctrl_handler_installed = qfalse;
 
 static volatile LONG qconsole_shutdown_requested = 0;
-static volatile LONG qconsole_shutdown_done = 0;
 
 static qboolean CON_IsValidHandle( HANDLE handle )
 {
@@ -107,7 +106,7 @@ the handler thread.
 */
 static BOOL WINAPI CON_CtrlHandler( DWORD sig )
 {
-	int i;
+	LONG alreadyRequested;
 
 	switch( sig )
 	{
@@ -121,23 +120,14 @@ static BOOL WINAPI CON_CtrlHandler( DWORD sig )
 			return FALSE;
 	}
 
-	if( InterlockedCompareExchange( &qconsole_shutdown_requested, 1, 0 ) != 0 )
-	{
-		// Allow a second Ctrl-C/Ctrl-Break to force-terminate a hung process.
-		if( sig == CTRL_C_EVENT || sig == CTRL_BREAK_EVENT )
-			return FALSE;
+	alreadyRequested = InterlockedExchange( &qconsole_shutdown_requested, 1 );
+	// Allow a second Ctrl-C/Ctrl-Break to force-terminate a hung process.
+	if( sig == CTRL_C_EVENT || sig == CTRL_BREAK_EVENT )
+		return alreadyRequested == 0;
 
-		return TRUE;
-	}
-
-	// Wait for the main thread to finish shutting down; Windows terminates the
-	// process once this returns for close/logoff/shutdown events.
-	for( i = 0; i < 500; i++ )
-	{
-		if( InterlockedCompareExchange( &qconsole_shutdown_done, 0, 0 ) != 0 )
-			break;
-		Sleep( 10 );
-	}
+	// Windows terminates the process when this handler returns for these events.
+	// Give Sys_Exit time to finish all cleanup and exit the process itself.
+	Sleep( 5000 );
 
 	return TRUE;
 }
@@ -358,8 +348,6 @@ void CON_Shutdown( void )
 		}
 		qconsole_hout_valid = qfalse;
 	}
-
-	InterlockedExchange( &qconsole_shutdown_done, 1 );
 }
 
 /*
@@ -373,7 +361,6 @@ void CON_Init( void )
 	int i;
 
 	InterlockedExchange( &qconsole_shutdown_requested, 0 );
-	InterlockedExchange( &qconsole_shutdown_done, 0 );
 
 	qconsole_hin_valid = qfalse;
 	qconsole_hout_valid = qfalse;
