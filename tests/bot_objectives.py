@@ -24,6 +24,16 @@ main local.action local.site:
     }
 
     local.bomb = $(local.site)
+    if (local.action == "leave_site")
+    {
+        // Leave the trigger clear for the defender, but don't plant a second bomb.
+        while ((vector_length (self.origin - local.bomb.origin)) < 192)
+            waitframe
+        self freezecontrols 1
+        println "objective test: planter clear of site"
+        end
+    }
+
     local.live = (local.bomb.live == 1)
     local.exploded = (local.bomb.exploded == 1)
     println "objective test: " self.netname " " local.site " live=" local.live " exploded=" local.exploded " planted=" level.bomb_set " held=" self.useheld
@@ -202,8 +212,9 @@ def test_stock_round(server):
     wait_for_bomb(server, allies, site, live=1)
     print(f"PASS Allies navigated from spawn and planted {site} via the stock trigger", flush=True)
 
-    server.bot_command(allies, "freezecontrols 1")
+    server.bot_command(allies, f"exec bot_objectives_test.scr leave_site {site}")
     server.bot_command(axis, "freezecontrols 0")
+    server.expect("objective test: planter clear of site", 10)
     server.expect(fr"bot objective: {axis.name} use {site}\b", 38)
     goal = re.search(fr"bot objective: {axis.name} defuse {site} \((\d+) units away\)", server.output())
     if goal is None or int(goal[1]) <= 128:
