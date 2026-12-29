@@ -102,10 +102,10 @@ void BotController::Init(void)
     }
 
     InitState_Attack(&botfuncs[0]);
-    InitState_Curious(&botfuncs[1]);
-    InitState_Grenade(&botfuncs[2]);
-    InitState_Idle(&botfuncs[3]);
-    //InitState_Weapon(&botfuncs[4]);
+    InitState_Objective(&botfuncs[1]);
+    InitState_Curious(&botfuncs[2]);
+    InitState_Grenade(&botfuncs[3]);
+    InitState_Idle(&botfuncs[4]);
 }
 
 void BotController::GetUsercmd(usercmd_t *ucmd)
@@ -123,6 +123,7 @@ void BotController::UpdateBotStates(void)
     m_botCmd.serverTime = level.svsTime;
 
     if (g_bot_manualmove->integer) {
+        ResetObjectiveGoal();
         m_botCmd.buttons = 0;
         m_botCmd.forwardmove = m_botCmd.rightmove = m_botCmd.upmove = 0;
         return;
@@ -141,6 +142,7 @@ void BotController::UpdateBotStates(void)
     }
 
     if (controlledEnt->GetTeam() == TEAM_NONE || controlledEnt->GetTeam() == TEAM_SPECTATOR) {
+        ResetObjectiveGoal();
         float time;
 
         // Add some delay to avoid telefragging
@@ -158,6 +160,7 @@ void BotController::UpdateBotStates(void)
     }
 
     if (controlledEnt->IsDead() || controlledEnt->IsSpectator()) {
+        ResetObjectiveGoal();
         // The bot should respawn
         m_botCmd.buttons ^= BUTTON_ATTACKLEFT;
         return;
@@ -171,11 +174,14 @@ void BotController::UpdateBotStates(void)
     m_botEyes.angles[0] = 0;
     m_botEyes.angles[1] = 0;
 
+    const bool wasHoldingObjectiveUse = objective.holdingUse;
     CheckStates();
 
     movement.MoveThink(m_botCmd);
     rotation.TurnThink(m_botCmd, m_botEyes);
-    CheckUse();
+    if (!ApplyObjectiveUse(wasHoldingObjectiveUse)) {
+        CheckUse();
+    }
 
     CheckValidWeapon();
 }
@@ -581,6 +587,10 @@ void BotController::InitState_Idle(botfunc_t *func)
 
 bool BotController::CheckCondition_Idle(void)
 {
+    if (objective.bomb) {
+        return false;
+    }
+
     if (m_iCuriousTime) {
         return false;
     }
@@ -640,6 +650,10 @@ bool BotController::CheckCondition_Curious(void)
 {
     if (m_iAttackTime) {
         m_iCuriousTime = 0;
+        return false;
+    }
+
+    if (objective.bomb) {
         return false;
     }
 
@@ -1218,6 +1232,7 @@ void BotController::UseWeaponWithAmmo()
 void BotController::Spawned(void)
 {
     ClearEnemy();
+    ResetObjectiveGoal();
     m_iCuriousTime   = 0;
     m_botCmd.buttons = 0;
 }
@@ -1237,6 +1252,8 @@ void BotController::Think()
 void BotController::Killed(const Event& ev)
 {
     Entity *attacker;
+
+    ResetObjectiveGoal();
 
     // send the respawn buttons
     if (!(m_botCmd.buttons & BUTTON_ATTACKLEFT)) {
