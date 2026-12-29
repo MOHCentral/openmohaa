@@ -1132,6 +1132,34 @@ fileHandle_t FS_FOpenFileWrite_HomeConfig( const char *filename ) {
 		FS_BuildOSPath(fs_homeconfigpath->string, fs_gamedir, filename), filename);
 }
 
+/* Read only from the current game's home config directory, never a pak or
+ * another search path. Used for private, opt-in console history. */
+long FS_FOpenFileRead_HomeConfig( const char *filename, fileHandle_t *file ) {
+	fileHandle_t f;
+
+	*file = 0;
+	if ( !fs_searchpaths ) {
+		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
+	}
+	if ( !filename || !*filename || filename[0] == '/' || filename[0] == '\\'
+		 || strstr( filename, ".." ) || strstr( filename, "::" ) ) {
+		return -1;
+	}
+
+	f = FS_HandleForFile();
+	fsh[f].zipFile = qfalse;
+	Q_strncpyz( fsh[f].name, filename, sizeof( fsh[f].name ) );
+	fsh[f].handleFiles.file.o = Sys_FOpen(
+		FS_BuildOSPath(fs_homeconfigpath->string, fs_gamedir, filename), "rb");
+	fsh[f].handleSync = qfalse;
+	if ( !fsh[f].handleFiles.file.o ) {
+		Com_Memset( &fsh[f], 0, sizeof( fsh[f] ) );
+		return -1;
+	}
+	*file = f;
+	return FS_filelength(f);
+}
+
 /*
 ===========
 FS_FOpenFileWrite_HomeData

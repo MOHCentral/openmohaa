@@ -21,6 +21,52 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "ui_local.h"
+#include "console_history_store.h"
+
+#include <string>
+
+namespace {
+bool HistoryOptedIn()
+{
+	return Cvar_Get("con_historyPersist", "0", CVAR_ARCHIVE)->integer != 0;
+}
+
+bool LoadHomeHistory(ConsoleHistoryStore& history)
+{
+	const std::string path = ConsoleHistoryStore::ProfilePath(config ? config->string : "default.cfg");
+	fileHandle_t file = 0;
+	const long length = FS_FOpenFileRead_HomeConfig(path.c_str(), &file);
+	if (!file) {
+		return false;
+	}
+	if (length < 0 || length > static_cast<long>(ConsoleHistoryStore::MaxFileBytes)) {
+		FS_FCloseFile(file);
+		return false;
+	}
+
+	std::string contents(static_cast<size_t>(length), '\0');
+	const size_t bytesRead = contents.empty() ? 0 : FS_Read(&contents[0], contents.size(), file);
+	FS_FCloseFile(file);
+	return bytesRead == contents.size() && history.Load(contents);
+}
+
+void SaveHomeHistory(const std::string& line)
+{
+	ConsoleHistoryStore history;
+	LoadHomeHistory(history);
+	if (!history.Add(line)) {
+		return;
+	}
+
+	const std::string path = ConsoleHistoryStore::ProfilePath(config ? config->string : "default.cfg");
+	const std::string contents = history.Serialize();
+	const fileHandle_t file = FS_FOpenFileWrite_HomeConfig(path.c_str());
+	if (file) {
+		FS_Write(contents.data(), contents.size(), file);
+		FS_FCloseFile(file);
+	}
+}
+} // namespace
 
 Event W_Console_ChildSizeChanged
 (
@@ -52,6 +98,8 @@ UIConsole::UIConsole()
 	m_firstitem = 0;
 	m_numitems  = 0;
 	m_caret     = 0;
+	m_historyposition = NULL;
+	m_historyPersistenceEnabled = false;
 
 	m_scroll = new UIVertScroll();
 	AllowActivate(true);
@@ -238,6 +286,9 @@ void UIConsole::AddHistory(void)
 	}
 
 	m_historyposition = NULL;
+	if (m_historyPersistenceEnabled && HistoryOptedIn()) {
+		SaveHomeHistory(m_currentline.c_str());
+	}
 }
 
 void UIConsole::Print(Event *ev)
@@ -265,6 +316,22 @@ void UIConsole::KeyEnter(void)
 void UIConsole::setConsoleHandler(consoleHandler_t handler)
 {
 	m_consolehandler = handler;
+}
+
+void UIConsole::EnablePersistentHistory()
+{
+	m_historyPersistenceEnabled = true;
+	if (!HistoryOptedIn()) {
+		return;
+	}
+
+	ConsoleHistoryStore history;
+	if (!LoadHomeHistory(history)) {
+		return;
+	}
+	for (const std::string& line : history.Entries()) {
+		m_history.AddTail(line.c_str());
+	}
 }
 
 void UIConsole::AddText(const char *text, const UColor *pColor)
@@ -816,6 +883,7 @@ void UIFloatingConsole::FrameInitialized(void)
 	setConsoleColor(m_consoleColor);
 	setConsoleBackground(m_consoleBackground, m_consoleAlpha);
 	m_console->setConsoleHandler(m_handler);
+	m_console->EnablePersistentHistory();
 
 	getChildSpace()->Connect(this, W_SizeChanged, W_Console_ChildSizeChanged);
 	getChildSpace()->AllowActivate(false);

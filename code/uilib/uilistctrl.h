@@ -91,6 +91,9 @@ protected:
     void       OnSizeChanged(Event *ev);
     void       DrawColumns(void);
     void       DrawContent(void);
+    int        getItemHeight(int item);
+    bool       ClipColumn(const UIRect2D& rect);
+    void       RestoreClip();
 
 public:
     UIListCtrl();

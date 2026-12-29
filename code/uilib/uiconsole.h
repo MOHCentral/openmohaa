@@ -55,6 +55,7 @@ class UIConsole : public UIWidget
 protected:
     UList<str>       m_history;
     void            *m_historyposition;
+    bool             m_historyPersistenceEnabled;
     item             m_items[MAX_CONSOLE_ITEMS];
     str              m_currentline;
     UIVertScroll    *m_scroll;
@@ -85,6 +86,7 @@ public:
     UIConsole();
 
     void     setConsoleHandler(consoleHandler_t handler);
+    void     EnablePersistentHistory();
     void     AddText(const char *text, const UColor *pColor);
     void     CalcLineBreaks(item& theItem);
     void     Clear(void);

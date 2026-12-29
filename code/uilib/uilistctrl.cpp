@@ -21,9 +21,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "ui_local.h"
+#include "uilistctrl_geometry.h"
 #include "../qcommon/localization.h"
 
-static UISize2D s_columnpadding(2.0, 2.0);
+#include <cmath>
 
 bool              UIListCtrl::s_qsortreverse;
 int               UIListCtrl::s_qsortcolumn;
@@ -126,16 +127,20 @@ int UIListCtrl::getHeaderHeight(void)
     }
 
     if (m_headerfont) {
-        return (int)(m_headerfont->getHeight(getVirtualScale())
-                     + (s_columnpadding.height + s_columnpadding.height) * getVirtualScale()[1]);
+        return UIListCtrlRowHeight(m_headerfont->getHeight(getVirtualScale()), getVirtualScale()[1]);
     }
 
     if (m_font) {
-        return (int)(m_font->getHeight(getVirtualScale())
-                     + (s_columnpadding.height + s_columnpadding.height) * getVirtualScale()[1]);
+        return UIListCtrlRowHeight(m_font->getHeight(getVirtualScale()), getVirtualScale()[1]);
     }
 
-    return (int)((s_columnpadding.height + s_columnpadding.height) * getVirtualScale()[1]);
+    return UIListCtrlRowHeight(0, getVirtualScale()[1]);
+}
+
+int UIListCtrl::getItemHeight(int item)
+{
+    UIFont *font = m_itemlist.ObjectAt(item)->IsHeaderEntry() && m_headerfont ? m_headerfont : m_font;
+    return UIListCtrlRowHeight(font->getHeight(getVirtualScale()), getVirtualScale()[1]);
 }
 
 void UIListCtrl::MousePressed(Event *ev)
@@ -176,13 +181,10 @@ void UIListCtrl::MousePressed(Event *ev)
             SortByColumn(m_columnlist.ObjectAt(insep).name);
         }
     } else {
-        if (m_vertscroll) {
-            TrySelectItem(
-                (m_vertscroll->getTopItem() + 1) + (p.y - getHeaderHeight()) / m_font->getHeight(getVirtualScale())
-            );
-        } else {
-            TrySelectItem(1.0 + (p.y - getHeaderHeight()) / m_font->getHeight(getVirtualScale()));
-        }
+        const int first = m_vertscroll ? m_vertscroll->getTopItem() + 1 : 1;
+        TrySelectItem(UIListCtrlItemAtY(p.y, getHeaderHeight(), first, m_itemlist.NumObjects(), [this](int item) {
+            return getItemHeight(item);
+        }));
 
         if (m_clickState.time + 500 > uid.time && m_currentItem == m_clickState.selected
             && fabs(m_clickState.point.x - p.x) <= 2.0 && fabs(m_clickState.point.y - p.y) <= 2.0) {
@@ -240,8 +242,36 @@ void UIListCtrl::OnSizeChanged(Event *ev)
     }
 
     m_vertscroll->InitFrame(this, m_frame.size.width - 16.0, 0.0, 16.0, m_frame.size.height, -1);
-    m_vertscroll->setPageHeight((m_frame.size.height - getHeaderHeight()) / m_font->getHeight(getVirtualScale()));
+    const int rowHeight = UIListCtrlRowHeight(m_font->getHeight(getVirtualScale()), getVirtualScale()[1]);
+    const int pageHeight = (m_frame.size.height - getHeaderHeight()) / rowHeight;
+    m_vertscroll->setPageHeight(pageHeight > 0 ? pageHeight : 1);
     m_vertscroll->setNumItems(m_itemlist.NumObjects());
+}
+
+bool UIListCtrl::ClipColumn(const UIRect2D& rect)
+{
+    const UIRect2D clip = UIListCtrlClipRect(m_screenframe, m_clippedframe, rect);
+    const int left = (int)std::ceil(clip.pos.x);
+    const int top = (int)std::ceil(clip.pos.y);
+    const int right = (int)std::floor(clip.getMaxX());
+    const int bottom = (int)std::floor(clip.getMaxY());
+
+    if (right <= left || bottom <= top) {
+        return false;
+    }
+
+    uii.Rend_Scissor(left, uid.vidHeight - bottom, right - left, bottom - top);
+    return true;
+}
+
+void UIListCtrl::RestoreClip()
+{
+    uii.Rend_Scissor(
+        m_clippedframe.pos.x,
+        uid.vidHeight - (int)(m_clippedframe.size.height + m_clippedframe.pos.y),
+        m_clippedframe.size.width,
+        m_clippedframe.size.height
+    );
 }
 
 void UIListCtrl::DrawColumns(void)
@@ -261,12 +291,13 @@ void UIListCtrl::DrawColumns(void)
         pFont = m_font;
     }
 
-    height =
-        (s_columnpadding.height + s_columnpadding.height) * getVirtualScale()[1] + pFont->getHeight(getVirtualScale());
+    height = getHeaderHeight();
     pFont->setColor(textColor);
 
     for (i = 1; i <= m_columnlist.NumObjects(); i++) {
         const columndef_t& column = m_columnlist.ObjectAt(i);
+        const UIRect2D cell(atleft, 0, column.width, height);
+        const UIRect2D textRect = UIListCtrlTextRect(cell, getVirtualScale()[0]);
 
         DrawBoxWithSolidBorder(
             UIRect2D(atleft, 0, column.width + getVirtualScale()[1], height),
@@ -277,13 +308,16 @@ void UIListCtrl::DrawColumns(void)
             m_local_alpha
         );
 
-        pFont->Print(
-            atleft / getVirtualScale()[0] + s_columnpadding.width,
-            s_columnpadding.height,
-            Sys_LV_CL_ConvertString(column.title.c_str()),
-            -1,
-            getVirtualScale()
-        );
+        if (ClipColumn(textRect)) {
+            pFont->Print(
+                textRect.pos.x / getVirtualScale()[0],
+                UIListCtrlTextY(cell, pFont->getHeight(getVirtualScale()), getVirtualScale()[1]),
+                Sys_LV_CL_ConvertString(column.title.c_str()),
+                -1,
+                getVirtualScale()
+            );
+            RestoreClip();
+        }
 
         atleft += column.width;
     }
@@ -298,23 +332,16 @@ void UIListCtrl::DrawColumns(void)
 void UIListCtrl::DrawContent(void)
 {
     int     item;
-    int     height, headerheight, iItemHeight;
+    int     iItemHeight;
     UIFont *pFont;
     int     top;
     UColor  selColor, selText;
     UColor  backColor, textColor;
 
-    height    = m_font->getHeight(getVirtualScale());
     selColor  = UColor(0.21f, 0.18f, 0.015f, 1.0f);
     selText   = UColor(0.9f, 0.8f, 0.6f, 1.0f);
     backColor = m_background_color;
     textColor = m_foreground_color;
-
-    if (m_headerfont) {
-        headerheight = m_headerfont->getHeight(getVirtualScale());
-    } else {
-        headerheight = 0;
-    }
 
     selColor.a  = m_local_alpha;
     selText.a   = m_local_alpha;
@@ -346,12 +373,11 @@ void UIListCtrl::DrawContent(void)
         }
 
         if (theitem->IsHeaderEntry() && m_headerfont) {
-            pFont       = m_headerfont;
-            iItemHeight = headerheight;
+            pFont = m_headerfont;
         } else {
-            pFont       = m_font;
-            iItemHeight = height;
+            pFont = m_font;
         }
+        iItemHeight = getItemHeight(item);
 
         pFont->setColor(*itemText);
         for (col = 1; col <= m_columnlist.NumObjects(); col++) {
@@ -362,16 +388,25 @@ void UIListCtrl::DrawContent(void)
             switch (itemtype) {
             case TYPE_STRING:
                 DrawBox(drawRect, *itemBg, m_local_alpha);
-                pFont->Print(
-                    drawRect.pos.x / getVirtualScale()[0] + 1.0,
-                    drawRect.pos.y / getVirtualScale()[1],
-                    Sys_LV_CL_ConvertString(theitem->getListItemString(column.name)),
-                    -1,
-                    getVirtualScale()
-                );
+                {
+                    const UIRect2D textRect = UIListCtrlTextRect(drawRect, getVirtualScale()[0]);
+                    if (ClipColumn(textRect)) {
+                        pFont->Print(
+                            textRect.pos.x / getVirtualScale()[0],
+                            UIListCtrlTextY(drawRect, pFont->getHeight(getVirtualScale()), getVirtualScale()[1]),
+                            Sys_LV_CL_ConvertString(theitem->getListItemString(column.name)),
+                            -1,
+                            getVirtualScale()
+                        );
+                        RestoreClip();
+                    }
+                }
                 break;
             case TYPE_OWNERDRAW:
-                theitem->DrawListItem(column.name, drawRect, item == m_currentItem, pFont);
+                if (ClipColumn(drawRect)) {
+                    theitem->DrawListItem(column.name, drawRect, item == m_currentItem, pFont);
+                    RestoreClip();
+                }
                 break;
             }
 
@@ -379,11 +414,11 @@ void UIListCtrl::DrawContent(void)
         }
 
         if (m_frame.size.width > atleft) {
-            DrawBox(atleft, top, m_frame.size.width - atleft, height, *itemBg, m_local_alpha);
+            DrawBox(atleft, top, m_frame.size.width - atleft, iItemHeight, *itemBg, m_local_alpha);
         }
 
         top += iItemHeight;
-        if (iItemHeight + top > m_frame.size.height) {
+        if (top >= m_frame.size.height) {
             break;
         }
     }

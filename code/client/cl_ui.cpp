@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/q_version.h"
 
 #include "cl_ui.h"
+#include "../uilib/uilistctrl_geometry.h"
 #include "cl_loading_mapname.h"
 #include "cl_uigamespy.h"
 #include "../qcommon/hud_layout.h"
@@ -4871,9 +4872,10 @@ void ScoreboardListItem::DrawListItem(int iColumn, const UIRect2D& drawRect, boo
 {
     DrawBox(drawRect, backColor, 1.0);
     pFont->setColor(textColor);
+    const UIRect2D textRect = UIListCtrlTextRect(drawRect, uid.scaleRes[0]);
     pFont->Print(
-        (drawRect.pos.x + 1) / uid.scaleRes[0],
-        drawRect.pos.y / uid.scaleRes[1],
+        textRect.pos.x / uid.scaleRes[0],
+        UIListCtrlTextY(drawRect, pFont->getHeight(uid.scaleRes), uid.scaleRes[1]),
         Sys_LV_CL_ConvertString(getListItemString(iColumn)),
         -1,
         uid.scaleRes

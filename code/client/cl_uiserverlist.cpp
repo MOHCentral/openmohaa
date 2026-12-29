@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //     when there are multiple server list instances
 
 #include "cl_ui.h"
+#include "../uilib/uilistctrl_geometry.h"
 #include "../gamespy/goaceng.h"
 #include "../gamespy/sv_gamespy.h"
 #include "../gamespy/common/gsPlatformSocket.h"
@@ -154,6 +155,7 @@ void FAKKServerListItem::DrawListItem(int iColumn, const UIRect2D& drawRect, boo
 
     virtualScale[0] = m_parent->getHighResScale()[0];
     virtualScale[1] = m_parent->getHighResScale()[1];
+    const UIRect2D textRect = UIListCtrlTextRect(drawRect, virtualScale[0]);
 
     if (!pColoringType->integer) {
         if (IfQueryFailed() || (IsDifferentVersion() && IsQueried())) {
@@ -183,8 +185,8 @@ void FAKKServerListItem::DrawListItem(int iColumn, const UIRect2D& drawRect, boo
         }
 
         pFont->Print(
-            newRect.pos.x / virtualScale[0] + 1.0,
-            newRect.pos.y / virtualScale[1],
+            textRect.pos.x / virtualScale[0],
+            UIListCtrlTextY(drawRect, pFont->getHeight(virtualScale), virtualScale[1]),
             getListItemString(iColumn).c_str(),
             -1,
             virtualScale
@@ -217,8 +219,8 @@ void FAKKServerListItem::DrawListItem(int iColumn, const UIRect2D& drawRect, boo
         }
 
         pFont->Print(
-            newRect.pos.x / virtualScale[0] + 1.0,
-            newRect.pos.y / virtualScale[1],
+            textRect.pos.x / virtualScale[0],
+            UIListCtrlTextY(drawRect, pFont->getHeight(virtualScale), virtualScale[1]),
             getListItemString(iColumn).c_str(),
             -1,
             virtualScale

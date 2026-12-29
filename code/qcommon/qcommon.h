@@ -776,6 +776,7 @@ int		FS_GetModList(  char *listbuf, int bufsize );
 void	FS_GetModDescription(const char* modDir, char* description, int descriptionLen);
 
 fileHandle_t	FS_FOpenFileWrite_HomeConfig( const char *filename );
+long	FS_FOpenFileRead_HomeConfig( const char *filename, fileHandle_t *file );
 fileHandle_t	FS_FOpenFileWrite_HomeData( const char *filename );
 fileHandle_t	FS_FOpenFileWrite_HomeState( const char *filename );
 fileHandle_t	FS_FOpenFileAppend_HomeData( const char *filename );
@@ -1348,7 +1349,8 @@ typedef enum {
 	SE_MOUSE,	// evValue and evValue2 are reletive signed x / y moves
 	SE_JOYSTICK_AXIS,	// evValue is an axis number and evValue2 is the current state (-127 to 127)
 	SE_CONSOLE,	// evPtr is a char*
-	SE_PACKET	// evPtr is a netadr_t followed by data bytes to evPtrLength
+	SE_PACKET,	// evPtr is a netadr_t followed by data bytes to evPtrLength
+	SE_KEY_CLEAR	// release held client keys after keyboard focus is lost
 } sysEventType_t;
 
 typedef struct {

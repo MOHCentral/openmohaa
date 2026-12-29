@@ -43,6 +43,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../corepp/tiki.h"
 
 #ifndef DEDICATED
+#  include "../client/keys.h"
 #  include "../uilib/ui_public.h"
 #endif
 
@@ -1307,6 +1308,11 @@ int Com_EventLoop( void ) {
 		{
 			case SE_KEY:
 				CL_KeyEvent( ev.evValue, ev.evValue2, ev.evTime );
+			break;
+			case SE_KEY_CLEAR:
+#ifndef DEDICATED
+				Key_ClearStates();
+#endif
 			break;
 			case SE_CHAR:
 				CL_CharEvent( ev.evValue );
