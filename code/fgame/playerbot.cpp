@@ -860,8 +860,8 @@ void BotController::State_Attack(void)
 
     m_vOldEnemyPos = m_vLastEnemyPos;
 
-    bCanSee =
-        controlledEnt->CanSee(m_pEnemy, 20, Q_min(world->m_fAIVisionDistance, world->farplane_distance * 0.828), false);
+    const float maxSightDistance = Q_min(world->m_fAIVisionDistance, world->farplane_distance * 0.828);
+    bCanSee = controlledEnt->CanSee(m_pEnemy, 20, maxSightDistance, false);
 
     if (bCanSee) {
         if (!pWeap) {
@@ -1011,7 +1011,12 @@ void BotController::State_Attack(void)
         }
     }
 
-    if (bCanSee || level.inttime < m_iAttackStopAimTime) {
+    // A bot facing a bomb can spot an enemy before its weapon points at it.
+    const bool turnToEnemy =
+        objective.bomb && !bCanSee && controlledEnt->CanSee(m_pEnemy, 0, maxSightDistance, false);
+    if (turnToEnemy) {
+        rotation.AimAt(m_pEnemy->centroid);
+    } else if (bCanSee || level.inttime < m_iAttackStopAimTime) {
         Vector        vRandomOffset;
         Vector        vTarget;
         orientation_t eyes_or;
@@ -1068,7 +1073,7 @@ void BotController::State_Attack(void)
                 movement.MoveTo(m_vLastEnemyPos);
             }
 
-            if (!bCanSee && movement.MoveDone()) {
+            if (!bCanSee && !turnToEnemy && movement.MoveDone()) {
                 // Lost track of the enemy
                 ClearEnemy();
                 return;
