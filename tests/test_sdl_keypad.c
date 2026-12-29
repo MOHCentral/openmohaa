@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#define SDL_MAIN_HANDLED
 #include "../code/sdl/sdl_keypad.h"
 
 #define CHECK(condition) do { \
