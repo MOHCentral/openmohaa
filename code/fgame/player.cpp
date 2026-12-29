@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "weapon.h"
 #include "trigger.h"
 #include "scriptmaster.h"
+#include "scriptthread.h"
 #include "scriptexception.h"
 #include "navigate.h"
 #include "misc.h"
@@ -662,6 +663,16 @@ Event EV_Player_WaitForState
     "stateToWaitFor",
     "When set, the player will clear waitforplayer when this state is hit\n"
     "in the legs or torso.",
+    EV_NORMAL
+);
+Event EV_Player_WaitForPlayerState
+(
+    "waitforplayerstate",
+    EV_DEFAULT,
+    "ss",
+    "part state",
+    "Waits until the player's torso or legs enters the exact named state. "
+    "The part must be torso or legs; an already active state returns immediately.",
     EV_NORMAL
 );
 Event EV_Player_LogStats
@@ -1858,6 +1869,7 @@ CLASS_DECLARATION(Sentient, Player, "player") {
     {&EV_Player_StopWatchingActor,        &Player::StopWatchingActor            },
     {&EV_Player_SetDamageMultiplier,      &Player::SetDamageMultiplier          },
     {&EV_Player_WaitForState,             &Player::WaitForState                 },
+    {&EV_Player_WaitForPlayerState,       &Player::WaitForPlayerState           },
     {&EV_Player_LogStats,                 &Player::LogStats                     },
     {&EV_Player_TakePain,                 &Player::SetTakePain                  },
     {&EV_Player_SkipCinematic,            &Player::SkipCinematic                },
@@ -5410,6 +5422,13 @@ void Player::TurnLegs(Event *ev)
     setAngles(angles);
 }
 
+static str PlayerStateWaitName(const char *part, const char *state)
+{
+    str name = state;
+    name.toupper();
+    return str("playerstate:") + part + ":" + name;
+}
+
 void Player::EvaluateState(State *forceTorso, State *forceLegs)
 {
     int           count;
@@ -5704,6 +5723,28 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
 
     // This is so we don't remember pain when we change to a state that has a PAIN condition
     pain = 0;
+
+    // Resume only threads waiting for a state that is actually active at the
+    // end of evaluation. Keep notifications after state and animation updates.
+    str torsoWait;
+    str legsWait;
+    if (startstate_Torso != currentState_Torso && currentState_Torso) {
+        torsoWait = PlayerStateWaitName("torso", currentState_Torso->getName());
+    }
+    if (startstate_Legs != currentState_Legs && currentState_Legs) {
+        legsWait = PlayerStateWaitName("legs", currentState_Legs->getName());
+    }
+    if (!torsoWait.length() && !legsWait.length()) {
+        return;
+    }
+
+    SafePtr<Player> self = this;
+    if (torsoWait.length()) {
+        Unregister(torsoWait);
+    }
+    if (self && legsWait.length()) {
+        self->Unregister(legsWait);
+    }
 }
 
 void Player::SelectPreviousItem(Event *ev)
@@ -8375,6 +8416,35 @@ void Player::AmmoAmountChanged(Ammo *ammo, int ammo_in_clip)
 void Player::WaitForState(Event *ev)
 {
     waitForState = ev->GetString(1);
+}
+
+void Player::WaitForPlayerState(Event *ev)
+{
+    ScriptThread *thread = Director.CurrentThread();
+    if (!thread) {
+        throw ScriptException("waitforplayerstate requires a script thread.\n");
+    }
+
+    str part = ev->GetString(1);
+    part.tolower();
+    State *current;
+    if (part == "torso") {
+        current = currentState_Torso;
+    } else if (part == "legs") {
+        current = currentState_Legs;
+    } else {
+        throw ScriptException("waitforplayerstate part must be torso or legs.\n");
+    }
+
+    str state = ev->GetString(2);
+    if (!state.length()) {
+        throw ScriptException("waitforplayerstate requires a state name.\n");
+    }
+    if (current && !state.icmp(current->getName())) {
+        return;
+    }
+
+    Register(PlayerStateWaitName(part, state), thread);
 }
 
 void Player::SetDamageMultiplier(Event *ev)
