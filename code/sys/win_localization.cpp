@@ -25,12 +25,16 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "win_localization.h"
 #include "../corepp/tiki.h"
 
-#define MAX_BUFFERS             6
-#define MAX_LOCALIZATION_LENGTH 1024
+#include <algorithm>
+#include <cctype>
+#include <string_view>
+
+#define MAX_BUFFERS                6
+#define MAX_LOCALIZATION_LENGTH    1024
+#define MAX_LOCALIZATION_SEPARATOR 100
 
 cLocalization *g_localization;
 static char    global_buf[MAX_BUFFERS][MAX_LOCALIZATION_LENGTH];
-static char    szTemp[100];
 static size_t  buf_index = 0;
 
 void Sys_InitLocalization()
@@ -224,8 +228,6 @@ void cLocalization::LoadFile(const char *name)
 
 static int bjb_strnscmp(const char *a, const char *b, size_t n)
 {
-    int i;
-
     while (n > 0 && *a && *b) {
         if (*a == *b) {
             a++;
@@ -234,26 +236,26 @@ static int bjb_strnscmp(const char *a, const char *b, size_t n)
             continue;
         }
 
-        if (!isspace((unsigned char)*a) || !isspace((unsigned char)*b)) {
+        if (!std::isspace((unsigned char)*a) || !std::isspace((unsigned char)*b)) {
             return *a - *b;
         }
 
-        while (n > 0 && *a && isspace(*a)) {
+        while (n > 0 && *a && std::isspace((unsigned char)*a)) {
             a++;
             n--;
         }
 
-        while (*b && isspace(*b)) {
+        while (*b && std::isspace((unsigned char)*b)) {
             b++;
         }
     }
 
-    while (n > 0 && *a && isspace(*a)) {
+    while (n > 0 && *a && std::isspace((unsigned char)*a)) {
         a++;
         n--;
     }
 
-    while (*b && isspace(*b)) {
+    while (*b && std::isspace((unsigned char)*b)) {
         b++;
     }
 
@@ -264,66 +266,47 @@ static int bjb_strnscmp(const char *a, const char *b, size_t n)
     return *a - *b;
 }
 
-static void bjb_rebreak(const char *var, char *buf, size_t max)
+static void CopyLocalizedText(char *out, const char *translation, size_t length, std::string_view source)
 {
-#if 0
-    const char *nl;
-    char       *rb, *rb1, *rb2;
+    memcpy(out, translation, length);
 
-    nl = strchr(var, '\n');
-    if (!nl || nl >= &var[max]) {
+    size_t newline = source.find('\n');
+    if (newline == std::string_view::npos) {
         return;
     }
 
-    while (1) {
-        rb  = &buf[nl - var];
-        rb1 = &buf[nl - var];
-        rb2 = &buf[nl - var];
-
-        if (strlen(buf) < nl - var) {
-            return;
-        }
-
-        while (rb1 > var && !isspace(*rb1)) {
-            rb1--;
-        }
-        while (*rb2 && rb2 < &var[max] && !isspace(*rb2)) {
-            rb2++;
-        }
-
-        if (rb1 < var) {
-            if (!*rb2 || !isspace(*rb2)) {
-                return;
-            }
-
-            goto _set_new_line;
-        }
-
-        if (!*rb2 || !isspace(*rb1) || !isspace(*rb2)) {
-            if (rb1 >= var && isspace(*rb1)) {
-                *rb1 = '\n';
-                goto _new_line_set;
-            } else if (!*rb2 || !isspace(*rb2)) {
-                return;
-            }
-
-            goto _set_new_line;
-        }
-
-        if (rb - rb1 - 4 <= rb2 - rb) {
-            *rb1 = '\n';
-            goto _new_line_set;
-        }
-
-    _set_new_line:
-        *rb2 = '\n';
-    _new_line_set:
-        nl = strchr(nl + 1, '\n');
-        if (!nl || nl >= &var[max]) {
-            return;
-        }
+    // An explicitly formatted translation already has its own breaks.
+    const std::string_view localized(out, length);
+    if (localized.find('\n') != std::string_view::npos) {
+        return;
     }
-#endif
+
+    // Replace ASCII whitespace only. The original byte offset guides placement
+    // without requiring us to infer the encoding of either string.
+    constexpr std::string_view spaces = " \t";
+    size_t start = 0;
+    for (; newline != std::string_view::npos && start < length; newline = source.find('\n', newline + 1)) {
+        const std::string_view remaining = localized.substr(start);
+        size_t target = std::max(newline, start) - start;
+        if (newline + 1 == source.size() && spaces.find(remaining.back()) != std::string_view::npos) {
+            // Keep a break immediately before a placeholder at that boundary.
+            target = remaining.size() - 1;
+        }
+
+        const size_t before = remaining.find_last_of(spaces, target);
+        const size_t after = remaining.find_first_of(spaces, target);
+        if (before == std::string_view::npos && after == std::string_view::npos) {
+            break;
+        }
+
+        size_t position = after;
+        if (after == std::string_view::npos
+            || (before != std::string_view::npos && target - before <= after - target)) {
+            position = before;
+        }
+        out[start + position] = '\n';
+        start = localized.find_first_not_of(spaces, start + position + 1);
+    }
 }
 
 const char *cLocalization::ConvertString(const char *var)
@@ -348,7 +331,7 @@ const char *cLocalization::ConvertString(const char *var)
     l = strlen(var);
     o = l;
 
-    while (o && var[o - 1] < ' ') {
+    while (o && (unsigned char)var[o - 1] < ' ') {
         o--;
     }
 
@@ -372,22 +355,16 @@ const char *cLocalization::ConvertString(const char *var)
                 continue;
             }
 
-            if (!(m + n)) {
-                strncpy(buf, entry->m_locName, MAX_LOCALIZATION_LENGTH);
-                bjb_rebreak(var, buf, MAX_LOCALIZATION_LENGTH);
-                return buf;
-            }
-
-            if (entry->m_l1_rep + m + n < MAX_LOCALIZATION_LENGTH) {
-                memcpy(buf, var, n);
-                memcpy(&buf[n], entry->m_locName.c_str(), entry->m_l1_rep);
-                memcpy(&buf[entry->m_l1_rep + n], pRef, m);
-                buf[entry->m_l1_rep + m + n] = 0;
-                bjb_rebreak(var, buf, entry->m_l1_rep);
-                return buf;
-            } else {
+            const size_t length = m + n ? entry->m_l1_rep : entry->m_locName.length();
+            if (length + m + n >= MAX_LOCALIZATION_LENGTH) {
                 return var;
             }
+
+            memcpy(buf, var, n);
+            CopyLocalizedText(buf + n, entry->m_locName.c_str(), length, {pVar, (size_t)o});
+            memcpy(buf + n + length, pRef, m);
+            buf[n + length + m] = 0;
+            return buf;
         }
 
         nArg1 = entry->m_r1_rep + entry->m_r2_rep;
@@ -408,35 +385,27 @@ const char *cLocalization::ConvertString(const char *var)
         if (entry->m_r3_rep >= 0) {
             pAfter = &entry->m_refName[entry->m_r1_rep + 3];
 
-            if (entry->m_r2_rep > 100) {
+            if (entry->m_r2_rep > MAX_LOCALIZATION_SEPARATOR) {
                 continue;
             }
 
-            strncpy(szTemp, pAfter, entry->m_r2_rep);
-            szTemp[entry->m_r2_rep] = 0;
-
-            pArg1 = strstr(pSrc, szTemp);
-
-            if (!pArg1) {
+            const char *pSuffix = pVar + o - entry->m_r3_rep;
+            // The formatter replaces spaces with newlines, including in the
+            // fixed text between the arguments.
+            pArg1 = std::search(pSrc, pSuffix, pAfter, pAfter + entry->m_r2_rep, [](char input, char ref) {
+                return input == ref || (input == '\n' && ref == ' ');
+            });
+            if (pArg1 == pSuffix && entry->m_r2_rep != 0) {
                 continue;
             }
 
             nAfter = pArg1 - pSrc;
             pArg2  = &pArg1[entry->m_r2_rep];
 
-            if (entry->m_r3_rep > 0) {
-                if (strlen(pArg2) < entry->m_r3_rep) {
-                    continue;
-                }
-
-                if (bjb_strnscmp(&pVar[o - entry->m_r3_rep], &pAfter[entry->m_r2_rep + 3], entry->m_r3_rep)) {
-                    continue;
-                }
-
-                nBefore = &pVar[o - entry->m_r3_rep] - pArg2;
-            } else {
-                nBefore = o - (pArg2 - pVar);
+            if (bjb_strnscmp(pSuffix, pAfter + entry->m_r2_rep + 3, entry->m_r3_rep)) {
+                continue;
             }
+            nBefore = pSuffix - pArg2;
         } else {
             if (entry->m_r2_rep > 0) {
                 if (bjb_strnscmp(&pVar[o - entry->m_r2_rep], &entry->m_refName[entry->m_r1_rep + 3], entry->m_r2_rep)) {
@@ -452,6 +421,7 @@ const char *cLocalization::ConvertString(const char *var)
             nBefore = -1;
         }
 
+        // Restore breaks within each translated literal. Arguments already carry their own breaks.
         n1 = 0;
         n2 = 0;
         if (n > 0) {
@@ -469,7 +439,7 @@ const char *cLocalization::ConvertString(const char *var)
             }
 
             if (entry->m_l1_rep > 0) {
-                memcpy(&buf[n2], &entry->m_locName[0], entry->m_l1_rep);
+                CopyLocalizedText(buf + n2, entry->m_locName.c_str(), entry->m_l1_rep, {pVar, (size_t)entry->m_r1_rep});
             }
 
             n2 += entry->m_l1_rep;
@@ -494,7 +464,9 @@ const char *cLocalization::ConvertString(const char *var)
             }
 
             if (entry->m_l2_rep > 0) {
-                memcpy(&buf[n2], &entry->m_locName[n1], entry->m_l2_rep);
+                CopyLocalizedText(
+                    buf + n2, entry->m_locName.c_str() + n1, entry->m_l2_rep, {pSrc + nAfter, (size_t)entry->m_r2_rep}
+                );
             }
 
             n2 += entry->m_l2_rep;
@@ -519,7 +491,11 @@ const char *cLocalization::ConvertString(const char *var)
             }
 
             if (entry->m_l3_rep > 0) {
-                memcpy(&buf[n2], &entry->m_locName[n1], entry->m_l3_rep);
+                std::string_view source;
+                if (entry->m_r3_rep >= 0) {
+                    source = {pVar + o - entry->m_r3_rep, (size_t)entry->m_r3_rep};
+                }
+                CopyLocalizedText(buf + n2, entry->m_locName.c_str() + n1, entry->m_l3_rep, source);
             }
 
             n2 += entry->m_l3_rep;
@@ -532,7 +508,6 @@ const char *cLocalization::ConvertString(const char *var)
             }
 
             buf[n2] = 0;
-            bjb_rebreak(var, buf, n2);
             return buf;
         }
     }
