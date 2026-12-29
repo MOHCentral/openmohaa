@@ -25,6 +25,7 @@ namespace
     constexpr int searchInterval = 500;
     constexpr int retryDelay     = 5000;
     constexpr int aimGracePeriod = 1500;
+    constexpr int useSettleTime  = 250;
 
     bool ObjectivesEnabled()
     {
@@ -116,6 +117,7 @@ void BotController::ClearObjectiveGoal()
     ReleaseObjectiveUse();
     objective.bomb          = nullptr;
     objective.trigger       = nullptr;
+    objective.readyAt       = 0;
     objective.requestedPath = false;
     objective.wantsUse      = false;
     objective.nextSearch    = level.inttime + searchInterval;
@@ -157,6 +159,7 @@ bool BotController::CheckCondition_Objective()
 
     if (m_iAttackTime) {
         // The attack state owns movement until combat ends.
+        objective.readyAt       = 0;
         objective.requestedPath = false;
         return false;
     }
@@ -265,11 +268,18 @@ void BotController::State_Objective()
             movement.ClearMove();
             m_botCmd.upmove         = 0;
             objective.requestedPath = false;
-            objective.wantsUse      = true;
+            // Let movement and aim settle before pressing Use. A press while
+            // still turning can fail the map script's sight check, and holding
+            // the button afterwards does not produce another trigger event.
+            if (!objective.readyAt) {
+                objective.readyAt = level.inttime + useSettleTime;
+            }
+            objective.wantsUse = level.inttime >= objective.readyAt;
             return;
         }
     }
 
+    objective.readyAt = 0;
     if (!objective.requestedPath || (objective.destination - trigger->origin).lengthSquared() > Square(32)) {
         objective.destination = trigger->origin;
         movement.MoveTo(objective.destination);
