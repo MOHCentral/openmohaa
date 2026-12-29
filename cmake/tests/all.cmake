@@ -1,5 +1,6 @@
 enable_testing()
 
+include(tests/win32_console)
 include(tests/lz77)
 include(tests/particle)
 include(tests/discord)
