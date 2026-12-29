@@ -97,8 +97,9 @@ def exercise_defense(server, planter, defenders):
     server.expect(f"teamwork test: fuse {fuse}")
     server.send("g_bot_objective_teamwork 1")
     server.send("g_bot_objectives 1")
-    site = server.expect(fr"bot objective: {planter.name} plant (\w+) ", 10)[1]
-    server.expect(fr"bot objective: {planter.name} use {site}\b", 125)
+    server.expect(fr"bot objective: {planter.name} plant (\w+) ", 10)
+    # A failed path can redirect the planter to the other site before Use.
+    site = server.expect(fr"bot objective: {planter.name} use (\w+)\b", 125)[1]
     wait_for_bomb(server, planter, site, live=1)
 
     # Keep the second site idle so the stock bomb count tracks this defuse.
