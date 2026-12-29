@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from zipfile import ZipFile
 
 
@@ -65,15 +66,32 @@ end
         }
         for key, value in settings.items():
             command.extend(["+set", key, str(value)])
-        command.extend(["+map", "dm/mohdm1", "+wait", "250", "+quit"])
-        result = subprocess.run(
+        command.extend(["+map", "dm/mohdm1"])
+        # Map loading can consume a fixed +wait before the first script frame.
+        # Let the final animation marker signal when it is safe to quit.
+        path = root / "server.log"
+        with path.open("wb") as stream, subprocess.Popen(
             command, cwd=root, env={**os.environ, "HOME": str(home)},
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=90,
-        )
-        log = result.stdout
+            stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
+        ) as server_process:
+            try:
+                deadline = time.monotonic() + 85
+                while server_process.poll() is None:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("Timed out waiting for grenade idle entry markers")
+                    if re.search(rb"^REPEATED=", path.read_bytes(), re.M):
+                        server_process.stdin.write(b"quit\n")
+                        server_process.stdin.flush()
+                        server_process.wait(timeout=5)
+                        break
+                    time.sleep(0.1)
+            finally:
+                if server_process.poll() is None:
+                    server_process.kill()
+        log = path.read_text(errors="replace")
         markers = [line for line in log.splitlines() if line.startswith(("EMPTY=", "IDLE=", "REPEATED="))]
-        if result.returncode or markers != ["EMPTY=0.500", "IDLE=1.500", "REPEATED=0.750"]:
-            raise RuntimeError(f"Unexpected grenade entry markers {markers} ({result.returncode})\n{log[-2000:]}")
+        if server_process.returncode or markers != ["EMPTY=0.500", "IDLE=1.500", "REPEATED=0.750"]:
+            raise RuntimeError(f"Unexpected grenade entry markers {markers} ({server_process.returncode})\n{log[-2000:]}")
 
 
 if __name__ == "__main__":
