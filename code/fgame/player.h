@@ -324,6 +324,9 @@ public:
     static ScriptDelegate scriptDelegate_damage;
     static ScriptDelegate scriptDelegate_kill;
     static ScriptDelegate scriptDelegate_textMessage;
+    static ScriptDelegate scriptDelegate_keypress;
+    static ScriptDelegate scriptDelegate_serverCommand;
+    static ScriptDelegate scriptDelegate_changeTeam;
 
 public:
     int m_iNumObjectives;
@@ -805,6 +808,8 @@ public:
     void GetTeamDialogPrefix(str& outPrefix);
     void PlayInstantMessageSound(const char *name);
     void EventDMMessage(Event *ev);
+    void EventKeypress(Event *ev);
+    void EventServerCommand(Event *ev);
     //====
     // Added in 2.30
     str GetBattleLanguageCondition() const;
