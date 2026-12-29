@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
 #include "sys_local.h"
+#include "../qcommon/admin_credentials.h"
 
 #ifndef DEDICATED
 #include "../client/client.h"
@@ -362,6 +363,7 @@ char *CON_Input( void )
 			{
 				if (key == '\n')
 				{
+					int sensitive = Com_HasAdminCredentials(TTY_con.buffer);
 #ifndef DEDICATED
 					// if not in the game explicitly prepend a slash if needed
 					if (clc.state != CA_ACTIVE && con_autochat->integer && TTY_con.cursor &&
@@ -375,7 +377,7 @@ char *CON_Input( void )
 					if (TTY_con.buffer[0] == '/' || TTY_con.buffer[0] == '\\') {
 						Q_strncpyz(text, TTY_con.buffer + 1, sizeof(text));
 					} else if (TTY_con.cursor) {
-						if (con_autochat->integer) {
+						if (con_autochat->integer && !sensitive) {
 							Com_sprintf(text, sizeof(text), "cmd say %s", TTY_con.buffer);
 						} else {
 							Q_strncpyz(text, TTY_con.buffer, sizeof(text));
@@ -384,15 +386,17 @@ char *CON_Input( void )
 						text[0] = '\0';
 					}
 
-					// push it in history
-					Hist_Add(&TTY_con);
 					CON_Hide();
-					Com_Printf("%s%s\n", TTY_CONSOLE_PROMPT, TTY_con.buffer);
+					if (!sensitive) {
+						Hist_Add(&TTY_con);
+						Com_Printf("%s%s\n", TTY_CONSOLE_PROMPT, TTY_con.buffer);
+					}
 					Field_Clear(&TTY_con);
 					CON_Show();
 #else
-					// push it in history
-					Hist_Add(&TTY_con);
+					if (!sensitive) {
+						Hist_Add(&TTY_con);
+					}
 					Q_strncpyz(text, TTY_con.buffer, sizeof(text));
 					Field_Clear(&TTY_con);
 					key = '\n';

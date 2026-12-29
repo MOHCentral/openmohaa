@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "ui_local.h"
+#include "../qcommon/admin_credentials.h"
 
 Event W_Console_ChildSizeChanged
 (
@@ -247,8 +248,10 @@ void UIConsole::Print(Event *ev)
 
 void UIConsole::KeyEnter(void)
 {
-	AddHistory();
-	AddText(str(">") + m_currentline + "\n", NULL);
+	if (!Com_HasAdminCredentials(m_currentline.c_str())) {
+		AddHistory();
+		AddText(str(">") + m_currentline + "\n", NULL);
+	}
 
 	if (m_consolehandler) {
 		//

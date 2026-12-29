@@ -368,6 +368,7 @@ public:
     ScriptThreadLabel m_killedLabel;
     bool              m_bConnected;
     str               m_lastcommand;
+    int               m_iAdminRights = 0;
 
     VoteUpload *voteUpload;
 

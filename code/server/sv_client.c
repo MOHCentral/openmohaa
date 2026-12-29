@@ -384,6 +384,11 @@ void SV_DirectConnect( netadr_t from ) {
 	char        banReason[MAX_REASON_LENGTH];
 
 	Q_strncpyz( userinfo, Cmd_Argv(1), sizeof(userinfo) );
+	SV_AdminStripUserinfo(userinfo);
+	if (!SV_AdminNameAllowed(NULL, Info_ValueForKey(userinfo, "name"))) {
+		SV_NET_OutOfBandPrint(&svs.netprofile, from, "droperror\nName unavailable");
+		return;
+	}
 	Com_DPrintf ("SVC_DirectConnect ()\n>>>%s<<<\n", userinfo);
 	
 	// Check whether this client is banned.
@@ -611,6 +616,7 @@ gotnewcl:
 	// build a new connection
 	// accept the new client
 	// this is the only place a client_t is ever initialized
+	SV_AdminReset(newcl);
 	*newcl = temp;
 	clientNum = newcl - svs.clients;
 	ent = SV_GentityNum( clientNum );
@@ -721,6 +727,7 @@ void SV_FreeClient(client_t *client)
 	client->queuedVoipPackets = 0;
 #endif
 
+	SV_AdminReset(client);
 	SV_Netchan_FreeQueue(client);
 	SV_CloseDownload(client);
 }
@@ -930,6 +937,7 @@ void SV_ClientEnterWorld( client_t *client, usercmd_t *cmd ) {
 
 	// call the game begin function
 	ge->ClientBegin( ( gentity_t * )ent, cmd );
+	SV_AdminSync(client);
 
 	//
 	// Added in OPM
@@ -1648,7 +1656,12 @@ SV_UpdateUserinfo_f
 ==================
 */
 static void SV_UpdateUserinfo_f( client_t *cl ) {
+	if (!SV_AdminNameAllowed(cl, Info_ValueForKey(Cmd_Argv(1), "name"))) {
+		SV_SendServerCommand(cl, "print \"Name unavailable\n\"");
+		return;
+	}
 	Q_strncpyz( cl->userinfo, Cmd_Argv(1), sizeof(cl->userinfo) );
+	SV_AdminStripUserinfo(cl->userinfo);
 
 	SV_UserinfoChanged( cl );
 	// call prog code to allow overrides
@@ -1723,6 +1736,13 @@ void SV_ExecuteClientCommand( client_t *cl, const char *s, qboolean clientOK ) {
 	
 	Cmd_TokenizeString( s );
 
+	if (SV_AdminClientCommand(cl, clientOK)) {
+		return;
+	}
+	if (developer->integer == 2 && Q_stricmp(Cmd_Argv(0), "userinfo")) {
+		Com_DPrintf("clientCommand: %s : %i : %s\n", cl->name, cl->lastClientCommand, s);
+	}
+
 	// see if it is a server level command
 	for (u=ucmds ; u->name ; u++) {
 		if (!strcmp (Cmd_Argv(0), u->name) ) {
@@ -1774,11 +1794,6 @@ static qboolean SV_ClientCommand( client_t *cl, msg_t *msg ) {
 	// see if we have already executed it
 	if ( cl->lastClientCommand >= seq ) {
 		return qtrue;
-	}
-
-	if( developer->integer == 2 ) {
-        // don't spam the console with client commands in production
-		Com_DPrintf( "clientCommand: %s : %i : %s\n", cl->name, seq, s );
 	}
 
 	// drop the connection if we have somehow lost commands

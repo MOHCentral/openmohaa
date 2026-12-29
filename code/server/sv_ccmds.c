@@ -1909,6 +1909,7 @@ void SV_AddOperatorCommands(void) {
 	}
 	initialized = qtrue;
 
+	SV_AdminRegister();
 	Cmd_AddCommand("heartbeat", SV_Heartbeat_f);
 	Cmd_AddCommand("kick", SV_Kick_f);
 #ifndef STANDALONE

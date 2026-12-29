@@ -248,6 +248,8 @@ typedef struct client_s {
 #endif
 } client_t;
 
+#include "sv_admin.h"
+
 //=============================================================================
 
 
