@@ -66,6 +66,15 @@ A new variable, `sv_netoptimize`, enables a feature that optimizes network bandw
 
 This option exists since **Medal of Honor: Allied Assault Breakthrough** 2.30, however it was improved in OpenMoHAA: sounds like footsteps will be sent so players don't get confused.
 
+### Per-IP connection and request limits
+
+Both settings are optional and take effect without restarting the server.
+
+- `set sv_maxconnperip 2` allows two player slots per public IP address. Players behind the same NAT share the limit. Disconnecting players count until their slots are free. Reconnecting to an existing slot still works. Bots, loopback and LAN clients are exempt. The default `0` and negative values disable the limit.
+- `set sv_remotetoolip "192.0.2.10, 2001:db8::10"` exempts trusted tools from the per-IP request limit for status, info, challenge and RCon requests. Separate IPv4 or IPv6 addresses with commas or spaces. Use bare addresses without ports, scope IDs or subnet prefixes. Invalid entries are ignored. The default `""` clears all exemptions.
+
+The tool list leaves the player slot limit, global outbound limits, RCon password checks and failed-password throttling in place.
+
 ### Managing bans
 
 Thanks to the [ioquake3](https://ioquake3.org/) project, IP bans are supported. Bans are saved in `serverbans.dat` by default, (modifiable with `sv_banFile` varaiable):
