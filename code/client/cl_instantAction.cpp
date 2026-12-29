@@ -128,6 +128,8 @@ void UIInstantAction::Init()
 
     static const unsigned int iNumConcurrent = 10;
 
+    CleanUp();
+
     numFoundServers = 0;
     numServers      = 0;
     doneList[0]     = false;

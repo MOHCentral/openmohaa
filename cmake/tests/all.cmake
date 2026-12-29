@@ -1,4 +1,5 @@
 enable_testing()
+include(tests/browser_cancel)
 
 include(tests/lz77)
 include(tests/particle)
