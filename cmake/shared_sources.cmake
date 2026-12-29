@@ -20,6 +20,7 @@ set(COMMON_SOURCES
     ${SOURCE_DIR}/qcommon/common.c
     ${SOURCE_DIR}/qcommon/crc.c
     ${SOURCE_DIR}/qcommon/cvar.c
+    ${SOURCE_DIR}/qcommon/cvar_archive.c
     ${SOURCE_DIR}/qcommon/files.cpp
     ${SOURCE_DIR}/qcommon/ioapi.c
     ${SOURCE_DIR}/qcommon/huffman.cpp
