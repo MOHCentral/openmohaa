@@ -358,7 +358,12 @@ static void ConfigLookupAndFeedback()
     ClearLog();
     Console("sv_admin_reload");
     now += 60000;
+    CHECK(!SV_AdminIdle(50));
     CHECK(Client("ad_login mod fixture") && reply.find("Checking") != std::string::npos);
+    CHECK(!SV_AdminIdle(1));
+    CHECK(SV_AdminIdle(50));
+    // The test clock is fixed, so the idle slice stops before the final batch.
+    CHECK(!SV_AdminIdle(50) && !rights);
     SV_AdminFrame();
     CHECK(rights == 4);
     Console("sv_admin_del mod");
@@ -405,6 +410,7 @@ static void Sessions()
         CHECK(Client("ad_login") && reply.find("Usage:") != std::string::npos);
     }
     CHECK(Client("ad_login mod fixture"));
+    CHECK(SV_AdminIdle(50));
     SV_AdminReset(clients);
     SV_AdminFrame();
     CHECK(!rights);
@@ -420,6 +426,7 @@ static void Sessions()
     CHECK(Client("ad_login mod fixture") && reply.find("Too many") != std::string::npos);
     clients[1].netchan.remoteAddress.ip[3] = 2;
     CHECK(Client("ad_login mod fixture", 1) && reply.find("Checking") != std::string::npos);
+    CHECK(SV_AdminIdle(50));
     Console("sv_admin_reload");
     SV_AdminFrame();
     CHECK(Client("ad_clientkick 0", 1) && kicked == -1);

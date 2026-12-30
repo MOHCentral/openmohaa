@@ -1134,8 +1134,33 @@ static void Login(client_t *cl)
     Reply(cl, "Checking credentials.");
 }
 
-// Share a single time budget across all clients, round-robin. A slot reset
-// or account reload wipes unfinished work before the slot can be reused.
+// Keep the last batch for SV_AdminFrame. Only the normal server frame may
+// grant rights, call game code or send replies. Reset and reload still cancel
+// verification by wiping the same per-client job.
+#define ADMIN_BATCH 256
+
+int SV_AdminIdle(int availableMsec)
+{
+    static unsigned cursor;
+    if (availableMsec < 5 || !count || sv.state != SS_GAME || !svs.iNumClients) {
+        return 0;
+    }
+    for (int n = 0; n < svs.iNumClients; ++n) {
+        int          i   = cursor++ % svs.iNumClients;
+        adminHash_t *job = &sessions[i].job;
+        if (job->remaining <= ADMIN_BATCH || svs.clients[i].state != CS_ACTIVE) {
+            continue;
+        }
+        unsigned start = (unsigned)Sys_Milliseconds();
+        do {
+            SV_AdminHashStep(job, ADMIN_BATCH);
+        } while (job->remaining > ADMIN_BATCH && (unsigned)Sys_Milliseconds() - start < 2);
+        return 1;
+    }
+    return 0;
+}
+
+// Retain the shared frame budget for busy servers and listen servers.
 void SV_AdminFrame(void)
 {
     static unsigned cursor;
@@ -1154,7 +1179,7 @@ void SV_AdminFrame(void)
         }
         unsigned start = (unsigned)Sys_Milliseconds();
         do {
-            SV_AdminHashStep(&session->job, 256);
+            SV_AdminHashStep(&session->job, ADMIN_BATCH);
         } while (session->job.remaining && (unsigned)Sys_Milliseconds() - start < 4);
 
         if (!session->job.remaining) {
