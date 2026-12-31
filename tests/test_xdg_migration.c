@@ -171,6 +171,10 @@ static int RunSubtest(const char *binDir, const char *homeDir, const char *xdgDi
         result = Sys_DefaultHomeConfigPath();
         CHECK(result != NULL);
         CHECK(strcmp(result, legacyDir) == 0);
+        result = Sys_DefaultHomeDataPath();
+        CHECK(result && strcmp(result, legacyDir) == 0);
+        result = Sys_DefaultHomeStatePath();
+        CHECK(result && strcmp(result, legacyDir) == 0);
 
         len = snprintf(refusedPath, sizeof(refusedPath), "%s/.xdgMigrationRefused", legacyDir);
         CHECK(len > 0 && len < (int)sizeof(refusedPath));
@@ -186,7 +190,9 @@ static int RunSubtest(const char *binDir, const char *homeDir, const char *xdgDi
 
     CHECK(waitpid(pid, &status, 0) == pid);
     // The engine also treats a failed dialog launch as a refusal.
-    int dialogRan = unlink(prompted) == 0;
+    struct stat promptInfo;
+    int dialogRanOnce = stat(prompted, &promptInfo) == 0 && promptInfo.st_size == 1;
+    unlink(prompted);
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         if (WIFSIGNALED(status)) {
             fprintf(stderr, "Subtest (expectWriteFailure=%d) crashed with signal %d\n",
@@ -197,8 +203,8 @@ static int RunSubtest(const char *binDir, const char *homeDir, const char *xdgDi
         }
         return 1;
     }
-    if (!dialogRan) {
-        fprintf(stderr, "The migration dialog stub did not run.\n");
+    if (!dialogRanOnce) {
+        fprintf(stderr, "Expected the migration dialog to run exactly once.\n");
         return 1;
     }
     return 0;
@@ -235,7 +241,7 @@ int main(void)
     CHECK(mkdir(binDir, 0755) == 0);
     script = fopen(zenityPath, "w");
     CHECK(script != NULL);
-    CHECK(fputs("#!/bin/sh\n: > \"$HOME/prompted\"\nexit 1\n", script) != EOF);
+    CHECK(fputs("#!/bin/sh\nprintf x >> \"$HOME/prompted\"\nexit 1\n", script) != EOF);
     CHECK(fclose(script) == 0);
     CHECK(chmod(zenityPath, 0755) == 0);
 
