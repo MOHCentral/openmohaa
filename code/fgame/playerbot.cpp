@@ -132,6 +132,10 @@ void BotController::UpdateBotStates(void)
         return;
     }
 
+    if (m_botCmd.upmove < 0 && (controlledEnt->IsDead() || controlledEnt->IsSpectator())) {
+        m_botCmd.upmove = 0;
+    }
+
     if (!controlledEnt->client->pers.dm_primary[0]) {
         ChoosePrimaryWeapon();
     }

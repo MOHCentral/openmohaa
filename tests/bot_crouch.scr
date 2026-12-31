@@ -1,0 +1,74 @@
+main:
+    level waittill prespawn
+    level waittill spawn
+    wait 2
+    local.bot = $player
+    println ("BOT_CROUCH_PLAYER " + (isBot local.bot))
+    println ("BOT_CROUCH_DEFAULT " + (getcvar "g_bot_crouch"))
+
+    // Cover a section of the open lane while leaving the stock navigation mesh intact.
+    local.roof = spawn script_object origin "-745 1755 200"
+    local.roof setsize "-54 -192 0" "54 192 100"
+    local.roof solid
+    local.goal = spawn AttractiveNode origin "-555 1755 133"
+    local.goal.stay_time = 120
+    local.goal.distance = 10000
+
+    waitthread start local.bot
+    waitthread sample "disabled" local.bot 22
+
+    setcvar "g_bot_crouch" "1"
+    waitthread start local.bot
+    waitthread sample "passage" local.bot 36
+
+    local.goal.origin = (0 1755 133) - (745 0 0)
+    waitthread start local.bot
+    wait 2.8
+    local.bot setspeed 0
+    local.bot.velocity = (0 0 0)
+    setcvar "g_bot_crouch" "0"
+    waitthread sample "stopped_under_roof" local.bot 8
+    local.roof remove
+    waitthread sample "roof_removed" local.bot 12
+    local.bot setspeed 1
+
+    setcvar "g_bot_crouch" "1"
+    local.goal.origin = (0 1755 133) - (555 0 0)
+    wait 1
+    local.hurdle = spawn script_object origin "-790 1755 128"
+    // Keep the hurdle small enough that navigation still follows the lane.
+    local.hurdle setsize "-12 -88 0" "12 88 32"
+    local.hurdle solid
+    waitthread start local.bot
+    waitthread sample "jump" local.bot 26
+    local.hurdle remove
+
+    local.roof = spawn script_object origin "-745 1755 168"
+    local.roof setsize "-54 -192 0" "54 192 100"
+    local.roof solid
+    waitthread start local.bot
+    waitthread sample "too_low" local.bot 22
+
+    println "BOT_CROUCH_DONE"
+end
+
+start local.bot:
+    setcvar "g_bot_manualmove" "1"
+    local.bot.origin = (0 1755 133) - (941 0 0)
+    local.bot.velocity = (0 0 0)
+    local.bot.angles = (0 0 0)
+    local.bot.viewangles = (0 0 0)
+    wait 0.3
+    setcvar "g_bot_manualmove" "0"
+end
+
+sample local.scenario local.bot local.count:
+    for (local.i = 0; local.i < local.count; local.i++)
+    {
+        local.state = local.bot getlegsstate
+        local.position = local.bot.origin
+        local.hull = local.bot.getmaxs
+        println "BOT_CROUCH_SAMPLE " local.scenario " " local.state " " local.position[0] " " local.position[1] " " local.position[2] " " local.hull[2]
+        wait 0.1
+    }
+end
