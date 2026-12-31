@@ -1,0 +1,5 @@
+add_executable(test_bot_loadout ${CMAKE_SOURCE_DIR}/tests/test_bot_loadout.cpp)
+target_compile_features(test_bot_loadout PRIVATE cxx_std_17)
+target_include_directories(test_bot_loadout PRIVATE ${SOURCE_DIR}/fgame)
+add_test(NAME test_bot_loadout COMMAND test_bot_loadout)
+set_tests_properties(test_bot_loadout PROPERTIES TIMEOUT 15)

@@ -277,6 +277,9 @@ extern cvar_t *sv_numbots;
 extern cvar_t *sv_minPlayers;
 extern cvar_t *sv_sharedbots;
 
+extern cvar_t *g_bot_skill;
+extern cvar_t *g_bot_weapons;
+
 /**
  * @brief Minimum time to pause (bursting).
  */

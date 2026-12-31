@@ -226,6 +226,7 @@ private:
     Weapon *FindWeaponWithAmmo(void);
     Weapon *FindMeleeWeapon(void);
     void    UseWeaponWithAmmo(void);
+    void    ChoosePrimaryWeapon(void);
 
     void CheckUse(void);
     bool CheckWindows(void);

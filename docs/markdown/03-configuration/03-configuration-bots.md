@@ -23,7 +23,39 @@ This sets how long the game should wait before spawning bots after loading a new
 
 ## Altering behavior
 
-There is no skill system yet, however some settings can be modified to alter bot difficulty:
+### Skill levels
+
+`g_bot_skill` sets the default bot skill from `1` (Novice) to `5` (Expert). Its default is `3` (Average), which keeps the existing aim, reaction, and turn behavior. An out-of-range value also uses Average. Set `g_bot<N>_skill` to override the level for one bot; an invalid override uses `g_bot_skill`. These settings take effect during play.
+
+| Level | Name | Reaction delay | Aim spread | Turn speed |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Novice | 2.0× | 2.0× | 0.6× |
+| 2 | Easy | 1.5× | 1.5× | 0.8× |
+| 3 | Average | 1.0× | 1.0× | 1.0× |
+| 4 | Hard | 0.6× | 0.6× | 1.3× |
+| 5 | Expert | 0.3× | 0.3× | 1.8× |
+
+The multipliers apply to the reaction, aim spread, and turn speed settings below. The server browser reports the global level; individual overrides can differ.
+
+### Weapon and team preferences
+
+`g_bot_weapons` is a comma or space separated list of primary weapon classes. Its default is empty, which keeps the automatic choice. Valid classes are `rifle`, `sniper`, `smg`, `mg`, `heavy`, and `shotgun`. A bot randomly selects one allowed class from the list when choosing a primary weapon. Weapon bans in `dmflags` are respected. If the list has no allowed class, the bot falls back to the game's automatic choice.
+
+Use `g_bot<N>_weapon` for an individual bot's preferred class or list of classes. An invalid or banned per bot preference falls back to `g_bot_weapons`, then to the automatic choice. Use `g_bot<N>_team` with `allies` or `axis` to prefer a side in team games. In free for all, or when the value is invalid or the preferred side is unavailable under team balance or capacity rules, the bot joins automatically. Weapon preferences apply at initial spawn and on the next respawn; team preferences apply when a bot joins. These settings use the same zero based bot slot number as `g_bot<N>_name`.
+
+For example, set these before starting a map:
+
+```
+set g_bot_skill 3
+set g_bot_weapons "rifle smg"
+set g_bot0_skill 5
+set g_bot0_weapon sniper
+set g_bot0_team allies
+```
+
+The game still chooses the actual weapon model for the bot's team and nationality. The configured lists accept no grenade or mine class; the automatic fallback retains the game's stock behavior.
+
+### Detailed behavior settings
 
 ### `g_bot_attack_burst_min_time`
 
@@ -72,7 +104,7 @@ The minimum delay before shooting the enemy.
 
 ### `g_bot_attack_react_random_delay`
 
-- **Default**: 1.0
+- **Default**: 1.2
 - **Type**: float (seconds)
 
 #### Description
