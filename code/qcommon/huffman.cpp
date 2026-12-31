@@ -348,6 +348,8 @@ void Huff_offsetTransmit (huff_t *huff, int ch, byte *fout, int *offset, int max
 	*offset = bloc;
 }
 
+// Fixed in OPM
+//  Report and copy only complete symbols from the compressed stream.
 void Huff_Decompress(msg_t *mbuf, int offset) {
 	int			ch, cch, i, j, bitOffset, bitCount;
 	size_t		size;
