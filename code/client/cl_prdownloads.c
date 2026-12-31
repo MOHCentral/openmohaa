@@ -102,7 +102,7 @@ static size_t            s_prBytesWritten;
 
 static int s_prLastProgressPct = -1;
 
-static double s_prSpeedSampleBytes;
+static curl_off_t s_prSpeedSampleBytes;
 static int    s_prSpeedSampleTime;
 static float  s_prDisplaySpeed;
 
@@ -282,10 +282,15 @@ static qboolean CL_PR_MakeLocalPakName(const char *url, char *out, int outSize)
 
 static void CL_PR_SetHttpOnly(CURL *curl)
 {
+#if defined(CURL_AT_LEAST_VERSION) && CURL_AT_LEAST_VERSION(7, 85, 0)
+    curlImport.qcurl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
+    curlImport.qcurl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+#else
     curlImport.qcurl_easy_setopt(curl, CURLOPT_PROTOCOLS,
                                  (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
     curlImport.qcurl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS,
                                  (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+#endif
 }
 
 static void CL_PR_ApplyEasyOpts(CURL *curl, long maxBytes)
@@ -340,7 +345,7 @@ static void CL_PR_DeleteTemp(void)
 
 static void CL_PR_ResetSpeed(void)
 {
-    s_prSpeedSampleBytes = 0.0;
+    s_prSpeedSampleBytes = 0;
     s_prSpeedSampleTime  = cls.realtime;
     s_prDisplaySpeed     = 0.0f;
     Cvar_Set("cl_downloadSpeed", "0");
@@ -486,8 +491,8 @@ static size_t CL_PR_FileWriteCB(void *ptr, size_t size, size_t nmemb, void *user
     return wrote;
 }
 
-static int CL_PR_ProgressCB(void *userp, double dltotal, double dlnow,
-                            double ultotal, double ulnow)
+static int CL_PR_ProgressCB(void *userp, curl_off_t dltotal, curl_off_t dlnow,
+                            curl_off_t ultotal, curl_off_t ulnow)
 {
     const char *name = (const char *)userp;
     int         pct;
@@ -495,8 +500,8 @@ static int CL_PR_ProgressCB(void *userp, double dltotal, double dlnow,
     (void)ultotal;
     (void)ulnow;
 
-    if (dltotal > (double)PR_MAX_DOWNLOAD_BYTES ||
-        dlnow > (double)PR_MAX_DOWNLOAD_BYTES) {
+    if (dltotal > (curl_off_t)PR_MAX_DOWNLOAD_BYTES ||
+        dlnow > (curl_off_t)PR_MAX_DOWNLOAD_BYTES) {
         s_prSizeExceeded = qtrue;
         return 1;
     }
@@ -508,7 +513,7 @@ static int CL_PR_ProgressCB(void *userp, double dltotal, double dlnow,
         double dt = (cls.realtime - s_prSpeedSampleTime) / 1000.0;
 
         if (dt > 0.0) {
-            double instant = (dlnow - s_prSpeedSampleBytes) / dt;
+            double instant = ((double)dlnow - (double)s_prSpeedSampleBytes) / dt;
 
             if (instant < 0.0) {
                 instant = 0.0;
@@ -527,8 +532,8 @@ static int CL_PR_ProgressCB(void *userp, double dltotal, double dlnow,
         s_prSpeedSampleTime  = cls.realtime;
     }
 
-    if (dltotal > 0.0) {
-        pct = (int)((dlnow * 100.0) / dltotal);
+    if (dltotal > 0) {
+        pct = (int)(((double)dlnow * 100.0) / (double)dltotal);
         if (pct > 100) {
             pct = 100;
         }
@@ -622,8 +627,8 @@ static qboolean CL_PR_StartNextDownload(void)
     curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_WRITEFUNCTION,    CL_PR_FileWriteCB);
     curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_WRITEDATA,        &s_prFile);
     curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_NOPROGRESS,       0L);
-    curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_PROGRESSFUNCTION, CL_PR_ProgressCB);
-    curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_PROGRESSDATA,     (void *)entry->localName);
+    curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_XFERINFOFUNCTION, CL_PR_ProgressCB);
+    curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_XFERINFODATA,     (void *)entry->localName);
     curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_FOLLOWLOCATION,   1L);
     curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_MAXREDIRS,        5L);
     CL_PR_ApplyEasyOpts(s_prCurl, PR_MAX_DOWNLOAD_BYTES);
