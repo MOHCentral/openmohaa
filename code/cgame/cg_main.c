@@ -79,6 +79,7 @@ cvar_t *cg_animationviewmodel;
 cvar_t *cg_hitmessages;
 cvar_t *cg_acidtrip;
 cvar_t *cg_hud;
+cvar_t *ui_hud_scale;
 cvar_t *cg_huddraw_force;
 cvar_t *cg_drawsvlag;
 cvar_t *cg_crosshair;
@@ -171,6 +172,7 @@ void CG_RegisterCvars(void)
     cg_hitmessages                = cgi.Cvar_Get("cg_hitmessages", "1", CVAR_ARCHIVE);
     cg_acidtrip                   = cgi.Cvar_Get("cg_acidtrip", "0", CVAR_CHEAT);
     cg_hud                        = cgi.Cvar_Get("cg_hud", "0", 0);
+    ui_hud_scale                  = cgi.Cvar_Get("ui_hud_scale", "1", CVAR_ARCHIVE);
     cg_huddraw_force              = cgi.Cvar_Get("cg_huddraw_force", "0", CVAR_SAVEGAME);
     cg_drawsvlag                  = cgi.Cvar_Get("cg_drawsvlag", "1", CVAR_ARCHIVE);
     cg_crosshair                  = cgi.Cvar_Get("cg_crosshair", "textures/hud/crosshair", CVAR_ARCHIVE);
