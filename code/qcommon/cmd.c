@@ -650,6 +650,13 @@ void Cmd_Args_Sanitize(void)
 	for(i = 1; i < cmd_argc; i++)
 	{
 		char *c = cmd_argv[i];
+
+		// Fixed in OPM
+		//  Drop all vote arguments so the game shows usage instead of voting on altered text.
+		if (isCallVote && (strstr(c, "//") || strstr(c, "/*") || strstr(c, "*/"))) {
+			cmd_argc = 1;
+			return;
+		}
 		
 		if(strlen(c) > MAX_CVAR_VALUE_STRING - 1)
 			c[MAX_CVAR_VALUE_STRING - 1] = '\0';
@@ -657,15 +664,6 @@ void Cmd_Args_Sanitize(void)
 		while ((c = strpbrk(c, "\n\r"))) {
 			*c = ' ';
 			++c;
-		}
-
-		// Fixed in OPM
-		//  Keep comment markers in non-vote arguments such as chat URLs.
-		if (isCallVote) {
-			for (c = cmd_argv[i]; *c; c++) {
-				if (c[0] == '/' && (c[1] == '/' || c[1] == '*'))
-					*c = ' ';
-			}
 		}
 	}
 }

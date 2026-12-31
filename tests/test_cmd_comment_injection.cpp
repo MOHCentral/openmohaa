@@ -179,22 +179,41 @@ static void TestMultilineBlockCommentStaysSingleCommand()
     CHECK(g_sayMessages[0] == "a injected_cmd");
 }
 
-static void TestCallvoteArgsSanitized()
+static void TestVoteMarkersRejectWholeProposal()
 {
-    Cmd_TokenizeString("CallVote map \"foo/*bar*/;baz//qux\nline\rnext\"");
-    Cmd_Args_Sanitize();
+    for (const char *command : {
+             "callvote 1 \"https://example.com/stock\"",
+             "CallVote 1 \"Blue/*Team\"",
+             "callvote 1 \"Blue*/Team\"",
+             "callvote kick \"Alpha//Bravo\"",
+             "callvote \"map/*\" dm/mohdm1",
+         }) {
+        Cmd_TokenizeString(command);
+        Cmd_Args_Sanitize();
 
+        CHECK(Cmd_Argc() == 1);
+        CHECK(Q_stricmp(Cmd_Argv(0), "callvote") == 0);
+        CHECK(Cmd_Argv(1)[0] == '\0');
+        CHECK(Cmd_Args()[0] == '\0');
+    }
+
+    Cmd_TokenizeString("callvote 1 \"Blue  Team\"");
+    Cmd_Args_Sanitize();
     CHECK(Cmd_Argc() == 3);
-    const std::string arg2 = Cmd_Argv(2);
-    CHECK(arg2.find("/*") == std::string::npos);
-    CHECK(arg2.find("//") == std::string::npos);
-    CHECK(arg2.find('\n') == std::string::npos);
-    CHECK(arg2.find('\r') == std::string::npos);
-    CHECK(arg2 == "foo *bar*/;baz /qux line next");
+    CHECK(std::strcmp(Cmd_Argv(2), "Blue  Team") == 0);
+
+    Cmd_TokenizeString("callvote map dm/mohdm1");
+    Cmd_Args_Sanitize();
+    CHECK(Cmd_Argc() == 3);
+    CHECK(std::strcmp(Cmd_Argv(2), "dm/mohdm1") == 0);
 }
 
 static void TestNonCallvoteCommentsUntouched()
 {
+    Cmd_TokenizeString("say \"line\nnext\rlast\"");
+    Cmd_Args_Sanitize();
+    CHECK(std::strcmp(Cmd_Argv(1), "line next last") == 0);
+
     Cmd_TokenizeString("say \"check https://example.com /* ok */\"");
     Cmd_Args_Sanitize();
 
@@ -213,7 +232,7 @@ int main()
     TestSemicolonStillSplitsAfterBlockComment();
     TestQuotedCommentPreservedAndSemicolonSplits();
     TestMultilineBlockCommentStaysSingleCommand();
-    TestCallvoteArgsSanitized();
+    TestVoteMarkersRejectWholeProposal();
     TestNonCallvoteCommentsUntouched();
 
     std::printf("test_cmd_comment_injection passed\n");
