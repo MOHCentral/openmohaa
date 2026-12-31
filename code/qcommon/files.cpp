@@ -720,6 +720,12 @@ qboolean FS_CreatePath( const char *OSPath ) {
 	return FS_CreatePathInternal( OSPath, true );
 }
 
+// Added in OPM
+//  Optional state files should report a failed directory creation without aborting startup.
+qboolean FS_TryCreatePath( const char *OSPath ) {
+	return FS_CreatePathInternal( OSPath, false );
+}
+
 /*
 =================
 FS_CheckFilenameIsMutable

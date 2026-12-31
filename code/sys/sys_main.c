@@ -238,8 +238,11 @@ static qboolean Sys_WritePIDFile( const char *gamedir )
 			stale = qtrue;
 	}
 
-	if( FS_CreatePath( pidFile ) ) {
-		return 0;
+	// Fixed in OPM
+	//  A read-only legacy home must not abort startup when its optional PID file cannot be saved.
+	if( FS_TryCreatePath( pidFile ) ) {
+		Com_Printf( S_COLOR_YELLOW "Couldn't write %s.\n", pidFile );
+		return qfalse;
 	}
 
 	if( ( f = fopen( pidFile, "w" ) ) != NULL )
