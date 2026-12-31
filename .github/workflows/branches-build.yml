@@ -3,15 +3,16 @@ name: "Builds"
 on:
   push:
     branches:
-      - '**'
-  pull_request:
+      - 'main'
+  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A manual build on main must not cancel publication of the dev release.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-all:
@@ -22,7 +23,9 @@ jobs:
   # Initially create a release with 1 job
   # so multiple files can be uploaded at the same time afterwards
   create-release:
-    if: github.event_name != 'pull_request' && github.ref_name == 'main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     environment: 'testing'
     needs: [build-all]
@@ -36,7 +39,9 @@ jobs:
         tag_name: 'dev'
 
   deploy-release:
-    if: github.event_name != 'pull_request' && github.ref_name == 'main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
     strategy:
       matrix:
         target_os: [
