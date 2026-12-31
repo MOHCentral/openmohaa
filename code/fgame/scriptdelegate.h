@@ -165,6 +165,11 @@ public:
      */
     ScriptVariable Trigger(Listener *object, const Event& ev = Event()) const;
 
+    bool HasListeners() const
+    {
+        return list_script.NumObjects() || list_code.NumObjects() || list_codeMember.NumObjects();
+    }
+
     /**
      * Reset the delegate, unregister callbacks.
      */

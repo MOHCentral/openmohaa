@@ -203,6 +203,39 @@ void G_ClientCommand(gentity_t *ent)
     }
 }
 
+void Player::EventKeypress(Event *ev)
+{
+    if (!scriptDelegate_keypress.HasListeners() && !scriptedEvents[SE_KEYPRESS].IsRegistered()) {
+        return;
+    }
+
+    Event *event = new Event;
+    event->AddEntity(this);
+    event->AddInteger(ev->NumArgs() ? reborn::ParseKeyId(ev->GetString(1).c_str()) : 0);
+    scriptDelegate_keypress.Trigger(this, *event);
+    scriptedEvents[SE_KEYPRESS].Trigger(event);
+}
+
+void Player::EventServerCommand(Event *ev)
+{
+    if (!scriptDelegate_serverCommand.HasListeners() && !scriptedEvents[SE_SERVERCOMMAND].IsRegistered()) {
+        return;
+    }
+
+    // scmd is an explicit script notification. Never run its payload as a console command.
+    std::string command, args;
+    if (!reborn::ParseServerCommand(*ev, command, args)) {
+        return;
+    }
+
+    Event *event = new Event;
+    event->AddEntity(this);
+    event->AddString(command.c_str());
+    event->AddString(args.c_str());
+    scriptDelegate_serverCommand.Trigger(this, *event);
+    scriptedEvents[SE_SERVERCOMMAND].Trigger(event);
+}
+
 qboolean G_ProcessClientCommand(gentity_t *ent)
 {
     const char   *cmd;
