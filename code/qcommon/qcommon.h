@@ -764,6 +764,9 @@ qboolean FS_FileExists_HomeState( const char *file );
 
 void FS_CorrectCase(char* path);
 qboolean FS_CreatePath (const char *OSPath);
+// Added in OPM
+//  Return failure for optional writes when a directory cannot be created.
+qboolean FS_TryCreatePath( const char *OSPath );
 
 char	*FS_BaseDir_BuildOSPath( const char *base, const char *qpath );
 char	*FS_BuildOSPath( const char *base, const char *game, const char *qpath );

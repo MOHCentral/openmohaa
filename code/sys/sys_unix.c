@@ -386,6 +386,8 @@ Sys_ShouldUseLegacyHomePath
 */
 static qboolean Sys_ShouldUseLegacyHomePath(void)
 {
+	static qboolean migrationDeclined = qfalse;
+
 	if( access( Sys_HomeConfigPath( ), F_OK ) == 0 )
 	{
 		// If the XDG config directory exists, prefer XDG layout, regardless
@@ -413,7 +415,7 @@ static qboolean Sys_ShouldUseLegacyHomePath(void)
 		"%s/.xdgMigrationRefused", legacyHomePath );
 
 	// If the user hasn't already refused, ask if they want to migrate
-	if( access( migrationRefusedPath, F_OK ) != 0 )
+	if( !migrationDeclined && access( migrationRefusedPath, F_OK ) != 0 )
 	{
 		dialogResult_t result = Sys_Dialog( DT_YES_NO, va(
 			"Modern games and applications store files in "
@@ -432,8 +434,12 @@ static qboolean Sys_ShouldUseLegacyHomePath(void)
 		if( result == DR_YES )
 			return !Sys_MigrateToXDG( );
 
-		// Guard against asking again in future
-		fclose( fopen( migrationRefusedPath, "w" ) );
+		// Fixed in OPM
+		//  Config, data and state each check this path. Ask only once even on a read-only home.
+		migrationDeclined = qtrue;
+		FILE *migrationRefusedFile = fopen( migrationRefusedPath, "w" );
+		if( migrationRefusedFile )
+			fclose( migrationRefusedFile );
 	}
 
 	return qtrue;
