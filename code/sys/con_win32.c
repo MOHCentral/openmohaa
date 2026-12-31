@@ -55,7 +55,13 @@ static qboolean qconsole_orig_cursorinfo_valid = qfalse;
 static qboolean qconsole_attrib_valid = qfalse;
 static qboolean qconsole_ctrl_handler_installed = qfalse;
 
-static volatile LONG qconsole_shutdown_requested = 0;
+enum { CON_RUNNING, CON_QUIT_PENDING, CON_QUITTING };
+static volatile LONG qconsole_shutdown_state = CON_RUNNING;
+
+qboolean CON_HasCtrlHandler( void )
+{
+	return qconsole_ctrl_handler_installed;
+}
 
 static qboolean CON_IsValidHandle( HANDLE handle )
 {
@@ -121,10 +127,10 @@ static BOOL WINAPI CON_CtrlHandler( DWORD sig )
 			return FALSE;
 	}
 
-	alreadyRequested = InterlockedExchange( &qconsole_shutdown_requested, 1 );
+	alreadyRequested = InterlockedCompareExchange( &qconsole_shutdown_state, CON_QUIT_PENDING, CON_RUNNING );
 	// Allow a second Ctrl-C/Ctrl-Break to force-terminate a hung process.
 	if( sig == CTRL_C_EVENT || sig == CTRL_BREAK_EVENT )
-		return alreadyRequested == 0;
+		return alreadyRequested == CON_RUNNING;
 
 	// Windows terminates the process when this handler returns for these events.
 	// Give Sys_Exit time to finish all cleanup and exit the process itself.
@@ -361,7 +367,7 @@ void CON_Init( void )
 	CONSOLE_SCREEN_BUFFER_INFO info;
 	int i;
 
-	InterlockedExchange( &qconsole_shutdown_requested, 0 );
+	InterlockedExchange( &qconsole_shutdown_state, CON_RUNNING );
 
 	qconsole_hin_valid = qfalse;
 	qconsole_hout_valid = qfalse;
@@ -421,10 +427,15 @@ char *CON_Input( void )
 	int i;
 	int newlinepos = -1;
 
-	if( InterlockedCompareExchange( &qconsole_shutdown_requested, 0, 0 ) != 0 )
+	// Final packet profiling can poll console input again inside Com_Quit_f.
+	switch( InterlockedCompareExchange( &qconsole_shutdown_state, CON_QUITTING, CON_QUIT_PENDING ) )
 	{
-		Cmd_TokenizeString( "" );
-		Com_Quit_f();
+		case CON_QUIT_PENDING:
+			Cmd_TokenizeString( "" );
+			Com_Quit_f();
+			return NULL;
+		case CON_QUITTING:
+			return NULL;
 	}
 
 	if( !qconsole_hin_valid )

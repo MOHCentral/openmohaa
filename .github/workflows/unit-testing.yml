@@ -32,14 +32,14 @@ jobs:
         CC: clang
         CXX: clang++
       run: |
-        cmake --log-level=VERBOSE -S source -B build -G "Ninja Multi-Config" \
+        cmake --log-level=VERBOSE -S source -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug \
           -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/install" \
           -DBUILD_TESTING=ON \
           -DUSE_RENDERER_DLOPEN=OFF \
           -DBUILD_RENDERER_GL2=OFF
 
     - name: Build
-      run: cmake --build build --config Debug --parallel
+      run: cmake --build build --parallel
 
     - name: Test
-      run: ctest --test-dir build -C Debug --output-on-failure --no-tests=error
+      run: ctest --test-dir build --output-on-failure --no-tests=error
