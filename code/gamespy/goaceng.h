@@ -165,7 +165,8 @@ added and updated.
 If async = false, the function will not return until the entire list has been processed, or
 ServerListHalt has been called (from another thread or from the progress callback)
 If async = true, the function will return immediately, but you must call ServerListThink 
-every ~10ms for list processing and querying to occur. */ 
+every ~10ms for list processing and querying to occur. Callbacks are invoked by
+list API calls on the caller's thread, never by the hostname resolver worker. */
 GError ServerListUpdate(GServerList serverlist, gbool async);
 
 
@@ -238,7 +239,9 @@ GError ServerListThink(GServerList serverlist);
 
 /* ServerListHalt
 -----------------
-Halts the current updates batch  */
+Halts an async batch immediately, closing its sockets and cancelling interest in
+any pending hostname lookup without waiting for the OS resolver. For a synchronous
+batch, the thread running ServerListThink performs cleanup at its next step. */
 GError ServerListHalt(GServerList serverlist);
 
 /* ServerListClear

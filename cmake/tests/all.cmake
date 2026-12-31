@@ -7,6 +7,7 @@ foreach(regression_case IN LISTS regression_cases)
 endforeach()
 
 enable_testing()
+include(tests/browser_cancel)
 
 include(tests/lz77)
 include(tests/script_md5)

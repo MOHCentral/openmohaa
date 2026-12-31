@@ -85,7 +85,7 @@ UIInstantAction::UIInstantAction()
     startingMaxPing = 100;
     endingMaxPing   = 1500;
     maxServers      = -1;
-    servers         = NULL;
+    currentServer   = -1;
     doneList[0]     = false;
     doneList[1]     = false;
     serverList[0]   = NULL;
@@ -115,10 +115,9 @@ void UIInstantAction::CleanUp()
         serverList[1] = NULL;
     }
 
-    if (servers) {
-        delete[] servers;
-        servers = NULL;
-    }
+    servers.clear();
+    numFoundServers = 0;
+    currentServer = -1;
 }
 
 void UIInstantAction::Init()
@@ -127,6 +126,8 @@ void UIInstantAction::Init()
     const char *game_name;
 
     static const unsigned int iNumConcurrent = 10;
+
+    CleanUp();
 
     numFoundServers = 0;
     numServers      = 0;
@@ -404,7 +405,7 @@ void UIInstantAction::Connect(Event *ev)
     bool  bDiffVersion;
     char  command[256];
 
-    if (currentServer < 0 || currentServer < numServers) {
+    if (currentServer < 0 || currentServer >= numFoundServers) {
         return;
     }
 
@@ -444,6 +445,7 @@ void UIInstantAction::Connect(Event *ev)
             // Server version is newer
             Cvar_Set("dm_serverstatus", va("Can not connect to v%s server, you are using v%s", gameVer, "2.40"));
         }
+        return;
     }
 
     UI_SetReturnMenuToCurrent();
@@ -461,6 +463,9 @@ void UIInstantAction::Connect(Event *ev)
 
 void UIInstantAction::Reject(Event *ev)
 {
+    if (currentServer < 0 || currentServer >= numFoundServers) {
+        return;
+    }
     servers[currentServer].rejected = 1;
     FindServer();
 }
@@ -501,7 +506,10 @@ void UIInstantAction::Update()
     }
 
     state   = IA_FINISHED;
-    servers = new IAServer_t[numServers];
+    // The second fetch can return more servers than the first, even after
+    // an empty first pass. Use the first count only as a size estimate.
+    servers.clear();
+    servers.reserve(numServers);
 
     ServerListHalt(serverList[0]);
     if (serverList[1]) {
@@ -530,10 +538,11 @@ void UIInstantAction::Update()
 
 int UIInstantAction::AddServer(GServer server, const ServerGame_t& serverGame)
 {
-    servers[numFoundServers].server     = server;
-    servers[numFoundServers].serverGame = serverGame;
-    servers[numFoundServers].rejected   = false;
+    servers.push_back({server, serverGame, false});
     numFoundServers++;
+    if (numFoundServers > numServers) {
+        numServers = numFoundServers;
+    }
 
     return numFoundServers;
 }
