@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #pragma once
 
 #include "../gamespy/goaceng.h"
+#include <vector>
 
 typedef struct {
     int serverType;
@@ -98,6 +99,6 @@ private:
     //
     // Servers
     //
-    IAServer_t *servers;
+    std::vector<IAServer_t> servers;
     int         currentServer;
 };
