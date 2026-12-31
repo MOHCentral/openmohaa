@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "g_local.h"
 #include "bg_local.h"
 #include "g_spawn.h"
+#include "g_bot.h"
 #include "g_phys.h"
 #include "entity.h"
 #include "consoleevent.h"
@@ -6379,6 +6380,7 @@ void Player::CalcBlend(void)
 {
     int    contents;
     Vector vieworg;
+
     client->ps.stats[STAT_ADDFADE] = 0;
     blend[0] = blend[1] = blend[2] = blend[3] = 0;
 
@@ -6396,16 +6398,19 @@ void Player::CalcBlend(void)
         AddBlend(level.water_color[0], level.water_color[1], level.water_color[2], level.water_alpha);
     }
 
-    const float environmentAlpha = blend[3];
-    float damageFlashScale = 1.0f;
+    // add for damage
     if (damage_alpha > 0) {
-        damageFlashScale = PlayerDamageFlashScale(Info_ValueForKey(client->pers.userinfo, "cl_damageflash"));
-        AddBlend(damage_blend[0], damage_blend[1], damage_blend[2], damage_alpha * damageFlashScale);
+        AddBlend(damage_blend[0], damage_blend[1], damage_blend[2], damage_alpha);
 
+        // drop the damage value
         damage_alpha -= 0.06f;
         if (damage_alpha < 0) {
             damage_alpha = 0;
         }
+        client->ps.blend[0] = blend[0];
+        client->ps.blend[1] = blend[1];
+        client->ps.blend[2] = blend[2];
+        client->ps.blend[3] = blend[3];
     }
 
     // Do the cinematic fading
@@ -9809,12 +9814,26 @@ void Player::Auto_Join_DM_Team(Event *ev)
 
     Event event(EV_Player_JoinDMTeam, 1);
 
-    if (dmManager.GetAutoJoinTeam() == TEAM_AXIS) {
-        event.AddString("axis");
-    } else {
-        event.AddString("allies");
+    // Check the roster when the delayed join runs. Several bots can queue
+    // their join on the same frame, before any of them has a team.
+    teamtype_t team = TEAM_NONE;
+    if (g_gametype->integer >= GT_TEAM && G_IsBot(edict)) {
+        const auto preference = G_GetBotTeamPreference(edict);
+        if (preference != bot_preferences::PREFER_AUTO) {
+            const teamtype_t preferred = preference == bot_preferences::PREFER_ALLIES ? TEAM_ALLIES : TEAM_AXIS;
+            DM_Team *target = dmManager.GetTeam(preferred);
+            DM_Team *other  = dmManager.GetTeam(preferred == TEAM_ALLIES ? TEAM_AXIS : TEAM_ALLIES);
+            if (target->m_players.NumObjects() < target->m_maxplayers
+                && (!g_teambalance->integer || target->m_players.NumObjects() <= other->m_players.NumObjects())
+                && CheckCanSwitchTeam(preferred)) {
+                team = preferred;
+            }
+        }
     }
-
+    if (team == TEAM_NONE) {
+        team = dmManager.GetAutoJoinTeam();
+    }
+    event.AddString(team == TEAM_AXIS ? "axis" : "allies");
     ProcessEvent(event);
 }
 

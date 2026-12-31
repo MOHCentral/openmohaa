@@ -146,19 +146,6 @@ void BotController::UpdateBotStates(void)
             return;
         }
 
-        const bot_preferences::TeamPreference preference = G_GetBotTeamPreference(controlledEnt->edict);
-        if (g_gametype->integer >= GT_TEAM && preference != bot_preferences::PREFER_AUTO) {
-            const teamtype_t team = preference == bot_preferences::PREFER_ALLIES ? TEAM_ALLIES : TEAM_AXIS;
-            DM_Team *targetTeam = dmManager.GetTeam(team);
-            if (targetTeam->m_players.NumObjects() < targetTeam->m_maxplayers
-                && controlledEnt->CheckCanSwitchTeam(team)) {
-                Event *join = new Event(EV_Player_JoinDMTeam);
-                join->AddString(team == TEAM_ALLIES ? "allies" : "axis");
-                controlledEnt->PostEvent(join, time);
-                return;
-            }
-        }
-
         controlledEnt->PostEvent(EV_Player_AutoJoinDMTeam, time);
         return;
     }
@@ -1160,6 +1147,12 @@ void BotController::State_AttackGrenade(Weapon& weapon)
         aimDirection.normalize();
         AngleVectors(controlledEnt->GetViewAngles(), forward, NULL, NULL);
         if (DotProduct(forward, aimDirection) < 0.995f) {
+            return;
+        }
+
+        // Leave the button up so CheckValidWeapon can select a newly loaded firearm.
+        Weapon *best = FindWeaponWithAmmo();
+        if (best && !(best->GetWeaponClass() & WEAPON_CLASS_GRENADE)) {
             return;
         }
     }
