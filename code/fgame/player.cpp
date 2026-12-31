@@ -6256,6 +6256,7 @@ void Player::CalcBlend(void)
 {
     int    contents;
     Vector vieworg;
+
     client->ps.stats[STAT_ADDFADE] = 0;
     blend[0] = blend[1] = blend[2] = blend[3] = 0;
 
@@ -6273,16 +6274,19 @@ void Player::CalcBlend(void)
         AddBlend(level.water_color[0], level.water_color[1], level.water_color[2], level.water_alpha);
     }
 
-    const float environmentAlpha = blend[3];
-    float damageFlashScale = 1.0f;
+    // add for damage
     if (damage_alpha > 0) {
-        damageFlashScale = PlayerDamageFlashScale(Info_ValueForKey(client->pers.userinfo, "cl_damageflash"));
-        AddBlend(damage_blend[0], damage_blend[1], damage_blend[2], damage_alpha * damageFlashScale);
+        AddBlend(damage_blend[0], damage_blend[1], damage_blend[2], damage_alpha);
 
+        // drop the damage value
         damage_alpha -= 0.06f;
         if (damage_alpha < 0) {
             damage_alpha = 0;
         }
+        client->ps.blend[0] = blend[0];
+        client->ps.blend[1] = blend[1];
+        client->ps.blend[2] = blend[2];
+        client->ps.blend[3] = blend[3];
     }
 
     // Do the cinematic fading
@@ -6292,12 +6296,11 @@ void Player::CalcBlend(void)
 
     // Return if we are completely faded in
     if ((level.m_fade_time <= 0) && (level.m_fade_type == fadein)) {
-        // The legacy path displays the post-decay damage alpha here. Preserve
-        // that timing while retaining water and lava underneath the flash.
-        client->ps.blend[0] = blend[0];
-        client->ps.blend[1] = blend[1];
-        client->ps.blend[2] = blend[2];
-        client->ps.blend[3] = PlayerDamageFlashAlpha(environmentAlpha, damage_alpha, damageFlashScale);
+        // Scale only the post-decay flash. Preserve the stock blend and fade transitions.
+        client->ps.blend[3] = damage_alpha;
+        if (damage_alpha > 0) {
+            client->ps.blend[3] *= PlayerDamageFlashScale(Info_ValueForKey(client->pers.userinfo, "cl_damageflash"));
+        }
         return;
     }
 
