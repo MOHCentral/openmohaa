@@ -783,8 +783,7 @@ static void SV_SendClientGameState( client_t *client ) {
  	Com_DPrintf ("SV_SendClientGameState() for %s\n", client->name);
 	Com_DPrintf( "Going from CS_CONNECTED to CS_PRIMED for %s\n", client->name );
 	client->state = CS_PRIMED;
-	client->pureAuthentic = 0;
-	client->gotCP = qfalse;
+	SV_ResetPureClient( client );
 
 	// when we receive the first packet from the client, we will
 	// notice that it is from a different serverid and that the
@@ -1461,16 +1460,6 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 
 /*
 =================
-SV_ResetPureClient_f
-=================
-*/
-static void SV_ResetPureClient_f( client_t *cl ) {
-	cl->pureAuthentic = 0;
-	cl->gotCP = qfalse;
-}
-
-/*
-=================
 SV_UserinfoChanged
 
 Pull specific info from a newly changed userinfo string
@@ -1653,7 +1642,7 @@ static ucmd_t ucmds[] = {
 	{"userinfo", SV_UpdateUserinfo_f},
 	{"disconnect", SV_Disconnect_f},
 	{"cp", SV_VerifyPaks_f},
-	{"vdr", SV_ResetPureClient_f},
+	{"vdr", SV_ResetPureClient},
 	{"download", SV_BeginDownload_f},
 	{"nextdl", SV_NextDownload_f},
 	{"stopdl", SV_StopDownload_f},
@@ -1883,7 +1872,7 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 	// TTimo
 	// catch the no-cp-yet situation before SV_ClientEnterWorld
 	// if CS_ACTIVE, then it's time to trigger a new gamestate emission
-	// if not, then we are getting remaining parasite usermove commands, which we should ignore
+	// if not, wait for the checksum before accepting any movement
 	if (sv_pure->integer != 0 && cl->pureAuthentic == 0 && !cl->gotCP) {
 		if (cl->state == CS_ACTIVE)
 		{
@@ -1891,20 +1880,26 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 			Com_DPrintf( "%s: didn't get cp command, resending gamestate\n", cl->name);
 			SV_SendClientGameState( cl );
 		}
+		else if ( msg->readcount <= msg->cursize && SV_PureClientMoveTimedOut( cl ) ) {
+			const char *reason = "This pure Allied Assault server did not receive PK3 checksums. "
+				"Use a client that supports pure validation.";
+
+			// A client still joining may not process a snapshot disconnect.
+			SV_NET_OutOfBandPrint( &svs.netprofile, cl->netchan.remoteAddress, "droperror\n%s", reason );
+			SV_DropClient( cl, reason );
+		}
 		return;
 	}			
-	
-	// if this is the first usercmd we have received
-	// this gamestate, put the client into the world
-	if ( cl->state == CS_PRIMED ) {
-		SV_ClientEnterWorld( cl, &cmds[0] );
-		// the moves can be processed normaly
-	}
 	
 	// a bad cp command was sent, drop the client
 	if (sv_pure->integer != 0 && cl->pureAuthentic == 0) {		
 		SV_DropClient( cl, "Cannot validate pure client!");
 		return;
+	}
+
+	// This is the first accepted move for the current gamestate.
+	if ( cl->state == CS_PRIMED ) {
+		SV_ClientEnterWorld( cl, &cmds[0] );
 	}
 
 	if ( cl->state != CS_ACTIVE ) {
@@ -2106,14 +2101,7 @@ void SV_ExecuteClientMessage( client_t *cl, msg_t *msg ) {
 	// but we still need to read the next message to move to next download or send gamestate
 	// I don't like this hack though, it must have been working fine at some point, suspecting the fix is somewhere else
 	if ( serverId != sv.serverId && !*cl->downloadName && !strstr(cl->lastClientCommandString, "nextdl") ) {
-		if ( serverId >= sv.restartedServerId && serverId < sv.serverId ) { // TTimo - use a comparison here to catch multiple map_restart
-			// they just haven't caught the map_restart yet
-			//Com_DPrintf("%s : ignoring pre map_restart / outdated client message\n", cl->name);
-			return;
-		}
-		// if we can tell that the client has dropped the last
-		// gamestate we sent them, resend it
-		if ( cl->state != CS_ACTIVE && cl->messageAcknowledge > cl->gamestateMessageNum ) {
+		if ( SV_ShouldResendGameState( cl, serverId ) ) {
 			Com_DPrintf( "%s : dropped gamestate, resending\n", cl->name );
 			SV_SendClientGameState( cl );
 		}
