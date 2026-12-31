@@ -60,7 +60,23 @@ SCRIPT = """main:
     println "STATE_TEST RESETTING"
     local.player resetstate
     local.player waitforplayerstate legs STAND
+
+    // A torso callback can start a new legs wait during the same reset.
+    local.player forcetorsostate RAISE_WEAPON
+    local.player thread await_both
+    local.player resetstate
+    println "STATE_TEST SECOND_RESET"
+    local.player resetstate
     println "STATE_TEST PASS"
+end
+
+await_both:
+    self waitforplayerstate torso STAND
+    self forcelegsstate CROUCH_IDLE
+    println "STATE_TEST WAIT_AGAIN"
+    self waitforplayerstate legs STAND
+    local.legs = self getlegsstate
+    println ("STATE_TEST RESUMED " + local.legs)
 end
 
 await_reset:
@@ -166,6 +182,9 @@ def run(server, game, data):
                     "STATE_TEST IMMEDIATE_RETURNED",
                     "STATE_TEST RESETTING",
                     "STATE_TEST RESET_DONE",
+                    "STATE_TEST WAIT_AGAIN",
+                    "STATE_TEST SECOND_RESET",
+                    "STATE_TEST RESUMED STAND",
                     "STATE_TEST PASS",
                 )
                 positions = [output.find(marker) for marker in expected]

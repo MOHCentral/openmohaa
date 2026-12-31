@@ -5690,26 +5690,44 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
 
 void Player::NotifyStateWaiters(bool torsoChanged, bool legsChanged)
 {
-    if (!torsoChanged && !legsChanged) {
+    if (!m_NotifyList || (!torsoChanged && !legsChanged)) {
         return;
     }
 
-    // Snapshot both names before resuming a script that can change or remove the player.
-    str torsoWait;
-    str legsWait;
-    if (torsoChanged && currentState_Torso) {
-        torsoWait = PlayerStateWaitName("torso", currentState_Torso->getName());
-    }
+    // Detach both sets before resuming scripts. A torso callback can change the
+    // legs state and register a new wait that must not see the earlier transition.
+    ConList              waiters;
+    Container<const_str> names;
+    auto collect = [&](const char *part, State *state) {
+        const_str name = Director.AddString(PlayerStateWaitName(part, state->getName()));
+        ConList  *list = m_NotifyList->findKeyValue(name);
+        if (list) {
+            UnregisterTargets(name, *list, waiters, names);
+            m_NotifyList->remove(name);
+        }
+    };
+
+    // As in Listener::UnregisterAll, the list is resumed in reverse order.
     if (legsChanged && currentState_Legs) {
-        legsWait = PlayerStateWaitName("legs", currentState_Legs->getName());
+        collect("legs", currentState_Legs);
+    }
+    if (torsoChanged && currentState_Torso) {
+        collect("torso", currentState_Torso);
+    }
+    if (m_NotifyList->isEmpty()) {
+        delete m_NotifyList;
+        m_NotifyList = NULL;
+        if (!DisableListenerNotify) {
+            StoppedNotify();
+        }
     }
 
     SafePtr<Player> self = this;
-    if (torsoWait.length()) {
-        Unregister(torsoWait);
-    }
-    if (self && legsWait.length()) {
-        self->Unregister(legsWait);
+    for (int i = waiters.NumObjects(); i > 0; --i) {
+        Listener *thread = waiters.ObjectAt(i);
+        if (thread && !DisableListenerNotify) {
+            thread->StoppedWaitFor(names.ObjectAt(i), !self);
+        }
     }
 }
 
