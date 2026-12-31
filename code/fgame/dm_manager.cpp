@@ -40,19 +40,28 @@ typedef struct spawnsort_s {
     float        fMetric;
 } spawnsort_t;
 
-static qboolean SpotWouldTelefrag(float *origin)
+static bool SpotWouldTelefrag(const Vector& origin, const Player *player)
 {
-    static Vector mins = Vector(-16, -16, 1);
-    static Vector maxs = Vector(16, 16, 97);
-    trace_t       trace;
-
-    trace = G_Trace(Vector(origin), mins, maxs, Vector(origin), NULL, MASK_PLAYERSTART, qfalse, "SpotWouldTelefrag");
-
+    // Keep the full standing clearance, even though the initial player hull is shorter.
+    const Vector start = origin + Vector(0, 0, 1);
+    const trace_t trace = G_Trace(
+        start, Vector(-16, -16, 0), Vector(16, 16, 96), start, player, MASK_PLAYERSTART, qfalse, "SpotWouldTelefrag"
+    );
     if (trace.startsolid || trace.allsolid) {
-        return qtrue;
-    } else {
-        return qfalse;
+        return true;
     }
+
+    // KillBox uses the padded bounds of linked entities. A collision trace
+    // alone can miss a player touching the edge of the spawn hull.
+    int       touch[MAX_GENTITIES];
+    const int count = gi.AreaEntities(start + player->mins, start + player->maxs, touch, MAX_GENTITIES);
+    for (int i = 0; i < count; ++i) {
+        const gentity_t& hit = g_entities[touch[i]];
+        if (hit.client && hit.inuse && hit.entity && hit.entity != player && hit.solid) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static int compare_spawnsort(const void *pe1, const void *pe2)
@@ -413,7 +422,7 @@ PlayerStart *DM_Team::GetRandomSpawnpointWithMetric(
             continue;
         }
 
-        if (!SpotWouldTelefrag(spot->origin)) {
+        if (!SpotWouldTelefrag(spot->origin, player)) {
             points[numSpots].spawnpoint = spot;
             points[numSpots].fMetric    = MetricFunction(spot->origin, this, player);
             numSpots++;
@@ -433,7 +442,7 @@ PlayerStart *DM_Team::GetRandomSpawnpointWithMetric(
     // avoids it when there is another choice.
     for (int i = 1; i <= m_spawnpoints.NumObjects(); i++) {
         spot = m_spawnpoints.ObjectAt(i);
-        if (spot == player->GetLastSpawnpoint() && !spot->m_bForbidSpawns && !SpotWouldTelefrag(spot->origin)) {
+        if (spot == player->GetLastSpawnpoint() && !spot->m_bForbidSpawns && !SpotWouldTelefrag(spot->origin, player)) {
             return spot;
         }
     }
@@ -462,14 +471,17 @@ PlayerStart *DM_Team::GetRandomSpawnpointWithMetric(
                     qfalse,
                     "DM_Team::GetRandomSpawnpointWithMetric"
                 )) {
-                const Vector vEnd = vNewSpawn - Vector(0, 0, 64);
+                // Scripted starts can be 32 units above a ground trace. From
+                // the 32-unit offset, trace past the floor by one unit so a
+                // hit at the very end is distinguishable from no hit.
+                const Vector vEnd = vNewSpawn - Vector(0, 0, 65);
 
                 const trace_t trace = G_Trace(
                     vNewSpawn, player->mins, player->maxs, vEnd, player, MASK_PLAYERSOLID, qfalse, "TempSpawnPoint"
                 );
 
                 if (!trace.allsolid && !trace.startsolid && trace.fraction != 0 && trace.fraction != 1
-                    && trace.plane.normal[2] >= 0.8f) {
+                    && trace.plane.normal[2] >= 0.8f && !SpotWouldTelefrag(trace.endpos, player)) {
                     points[numSpots].spawnpoint = new PlayerStart;
                     points[numSpots].spawnpoint->setOrigin(trace.endpos);
                     points[numSpots].spawnpoint->setAngles(spot->angles);
