@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "entity.h"
 #include "consoleevent.h"
 #include "player.h"
+#include "player_feedback.h"
 #include "worldspawn.h"
 #include "weapon.h"
 #include "trigger.h"
@@ -6339,7 +6340,11 @@ void Player::CalcBlend(void)
 
     // Return if we are completely faded in
     if ((level.m_fade_time <= 0) && (level.m_fade_type == fadein)) {
-        client->ps.blend[3] = 0 + damage_alpha;
+        // Scale only the post-decay flash. Preserve the stock blend and fade transitions.
+        client->ps.blend[3] = damage_alpha;
+        if (damage_alpha > 0) {
+            client->ps.blend[3] *= PlayerDamageFlashScale(Info_ValueForKey(client->pers.userinfo, "cl_damageflash"));
+        }
         return;
     }
 
