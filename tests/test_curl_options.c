@@ -20,6 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 
+// Added in OPM
 // Exercise the shared download options without loading libcurl or making requests.
 #define CURL_DISABLE_DEPRECATION
 #include <curl/curl.h>
