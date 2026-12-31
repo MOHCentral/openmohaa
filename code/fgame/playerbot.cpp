@@ -1130,6 +1130,12 @@ void BotController::State_AttackGrenade(Weapon& weapon)
         if (DotProduct(forward, aimDirection) < 0.995f) {
             return;
         }
+
+        // Leave the button up so CheckValidWeapon can select a newly loaded firearm.
+        Weapon *best = FindWeaponWithAmmo();
+        if (best && !(best->GetWeaponClass() & WEAPON_CLASS_GRENADE)) {
+            return;
+        }
     }
     m_botCmd.buttons |= BUTTON_ATTACKLEFT;
 }
