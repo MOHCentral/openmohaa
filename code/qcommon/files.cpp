@@ -674,7 +674,7 @@ FS_CreatePath
 Creates any directories needed to store the given filename
 ============
 */
-qboolean FS_CreatePath (const char *OSPath) {
+static qboolean FS_CreatePathInternal( const char *OSPath, bool fatalOnError ) {
 	char	*ofs;
 	char	path[MAX_OSPATH];
 	
@@ -703,6 +703,9 @@ qboolean FS_CreatePath (const char *OSPath) {
 			// create the directory
 			*ofs = 0;
 			if (!Sys_Mkdir (path)) {
+				if ( !fatalOnError ) {
+					return qtrue;
+				}
 				Com_Error( ERR_FATAL, "FS_CreatePath: failed to create path \"%s\"",
 					path );
 			}
@@ -711,6 +714,16 @@ qboolean FS_CreatePath (const char *OSPath) {
 	}
 
 	return qfalse;
+}
+
+qboolean FS_CreatePath( const char *OSPath ) {
+	return FS_CreatePathInternal( OSPath, true );
+}
+
+// Added in OPM
+//  Optional state files should report a failed directory creation without aborting startup.
+qboolean FS_TryCreatePath( const char *OSPath ) {
+	return FS_CreatePathInternal( OSPath, false );
 }
 
 /*
@@ -832,7 +845,8 @@ static qboolean FS_BaseDir_FileExists_HomeData( const char *file )
 FS_OSPath_FOpenFileWrite
 ===========
 */
-static fileHandle_t FS_OSPath_FOpenFileWrite( const char *ospath, const char *filename ) {
+static fileHandle_t FS_OSPath_FOpenFileWrite( const char *ospath, const char *filename,
+		bool fatalOnPathError = true ) {
 	fileHandle_t	f;
 
 	if ( !fs_searchpaths ) {
@@ -848,7 +862,7 @@ static fileHandle_t FS_OSPath_FOpenFileWrite( const char *ospath, const char *fi
 
 	FS_CheckFilenameIsMutable( ospath, __func__ );
 
-	if( FS_CreatePath( ospath ) ) {
+	if( FS_CreatePathInternal( ospath, fatalOnPathError ) ) {
 		return 0;
 	}
 
@@ -1129,8 +1143,10 @@ FS_FOpenFileWrite_HomeConfig
 ===========
 */
 fileHandle_t FS_FOpenFileWrite_HomeConfig( const char *filename ) {
+	// Fixed in OPM
+	//  Let the caller report an unsaved config if a read-only home lacks the configs directory.
 	return FS_OSPath_FOpenFileWrite(
-		FS_BuildOSPath(fs_homeconfigpath->string, fs_gamedir, filename), filename);
+		FS_BuildOSPath(fs_homeconfigpath->string, fs_gamedir, filename), filename, false);
 }
 
 /* Read only from the current game's home config directory, never a pak or
