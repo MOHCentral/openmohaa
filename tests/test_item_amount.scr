@@ -1,0 +1,69 @@
+// This script runs on local stock maps through test_item_amount.py.
+main:
+    waitframe
+    local.pickup = spawn "items/item_25_healthbox.tik"
+    waitframe
+
+    if (getcvar("com_target_game") == "0")
+    {
+        if (local.pickup.amount != NIL)
+        {
+            println "ITEM_AMOUNT: Allied Assault amount is no longer a script variable"
+            end
+        }
+
+        local.pickup.amount = 7
+        local.pickup amount 50
+        local.pickup dmamount 64
+        if (local.pickup.amount != 7)
+        {
+            println "ITEM_AMOUNT: Allied Assault command overwrote a script variable"
+            end
+        }
+    }
+    else
+    {
+        if (local.pickup.amount != 25 || local.pickup.dmamount != NIL)
+        {
+            println "ITEM_AMOUNT: expected stock amount 25 and no dmamount property"
+            end
+        }
+
+        local.pickup amount 50
+        if (local.pickup.amount != 50)
+        {
+            println "ITEM_AMOUNT: normal amount command failed"
+            end
+        }
+
+        local.pickup dmamount 64
+        if (getcvar("g_gametype") == "0")
+        {
+            if (local.pickup.amount != 50)
+            {
+                println "ITEM_AMOUNT: dmamount affected singleplayer"
+                end
+            }
+
+            // Read the amount before the engine processes the scheduled removal.
+            local.pickup amount 25
+            local.captain = $friendlycaptain
+            local.captain.health = 25
+            local.captain.max_health = 100
+            local.pickup delete
+            local.captain heal (local.pickup.amount * 0.02)
+            if (local.captain.health != 75)
+            {
+                println ("ITEM_AMOUNT: expected 75 health, got " + local.captain.health)
+                end
+            }
+        }
+        else if (local.pickup.amount != 64)
+        {
+            println "ITEM_AMOUNT: dmamount did not update the multiplayer quantity"
+            end
+        }
+    }
+
+    println "ITEM_AMOUNT: PASS"
+end
