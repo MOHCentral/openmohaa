@@ -408,6 +408,14 @@ void SV_DirectConnect( netadr_t from ) {
 		}
 	}
 
+	// Fixed in OPM
+	//  Report an incompatible pure join before allocating a slot or sending the gamestate.
+	if ( SV_ShouldRejectPureJoin( Info_ValueForKey( userinfo, "version" ) ) ) {
+		SV_NET_OutOfBandPrint( &svs.netprofile, from,
+			"droperror\nThis pure server requires PK3 checksums. Use OpenMoHAA." );
+		return;
+	}
+
 	challenge = atoi( Info_ValueForKey( userinfo, "challenge" ) );
 	qport = atoi( Info_ValueForKey( userinfo, "qport" ) );
 

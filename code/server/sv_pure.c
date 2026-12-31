@@ -8,10 +8,19 @@ void SV_ResetPureClient( client_t *client ) {
 	client->pureCheckStartTime = -1;
 }
 
-qboolean SV_AAPureClientNeedsCheck( const client_t *client ) {
+static qboolean SV_IsAAPureMultiplayer( void ) {
 	return sv_pure->integer && com_target_game->integer == TG_MOH
-		&& g_gametype->integer > GT_SINGLE_PLAYER
-		&& client->netchan.remoteAddress.type != NA_BOT && !client->pureAuthentic;
+		&& g_gametype->integer > GT_SINGLE_PLAYER;
+}
+
+qboolean SV_ShouldRejectPureJoin( const char *clientVersion ) {
+	// Retail AA omits version and can stall while loading, before the first
+	// move starts the checksum timer. OpenMoHAA still has to validate its PK3s.
+	return SV_IsAAPureMultiplayer() && !com_target_demo->integer && !*clientVersion;
+}
+
+qboolean SV_AAPureClientNeedsCheck( const client_t *client ) {
+	return SV_IsAAPureMultiplayer() && client->netchan.remoteAddress.type != NA_BOT && !client->pureAuthentic;
 }
 
 qboolean SV_ShouldResendGameState( const client_t *client, int serverId ) {

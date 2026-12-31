@@ -521,6 +521,7 @@ void SV_ApplyFirstConfigTweaks();
 // sv_pure.c
 //
 void SV_ResetPureClient( client_t *client );
+qboolean SV_ShouldRejectPureJoin( const char *clientVersion );
 qboolean SV_AAPureClientNeedsCheck( const client_t *client );
 qboolean SV_ShouldResendGameState( const client_t *client, int serverId );
 qboolean SV_PureClientMoveTimedOut( client_t *client );

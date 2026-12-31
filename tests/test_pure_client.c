@@ -10,9 +10,10 @@
 
 serverStatic_t svs;
 server_t sv;
-static cvar_t pure, game, gametype;
+static cvar_t pure, game, gametype, demo;
 cvar_t *sv_pure = &pure;
 cvar_t *com_target_game = &game;
+cvar_t *com_target_demo = &demo;
 cvar_t *g_gametype = &gametype;
 
 static client_t candidate;
@@ -29,7 +30,32 @@ static void SetUp(void) {
 	svs.time = 0;
 	pure.integer = 1;
 	game.integer = TG_MOH;
+	demo.integer = 0;
 	gametype.integer = GT_FFA;
+}
+
+static void TestPureJoinVersion(void) {
+	SetUp();
+	gametype.integer = GT_OBJECTIVE;
+	CHECK(SV_ShouldRejectPureJoin(""));
+	CHECK(!SV_ShouldRejectPureJoin("1.12"));
+	CHECK(!SV_ShouldRejectPureJoin("1.12+0.83.0"));
+	CHECK(SV_AAPureClientNeedsCheck(&candidate));
+
+	pure.integer = 0;
+	CHECK(!SV_ShouldRejectPureJoin(""));
+	pure.integer = 1;
+	demo.integer = 1;
+	CHECK(!SV_ShouldRejectPureJoin(""));
+	demo.integer = 0;
+	gametype.integer = GT_SINGLE_PLAYER;
+	CHECK(!SV_ShouldRejectPureJoin(""));
+	gametype.integer = GT_FFA;
+	CHECK(SV_ShouldRejectPureJoin(""));
+	game.integer = TG_MOHTA;
+	CHECK(!SV_ShouldRejectPureJoin(""));
+	game.integer = TG_MOHTT;
+	CHECK(!SV_ShouldRejectPureJoin(""));
 }
 
 static void TestMissingChecksums(void) {
@@ -130,6 +156,7 @@ static void TestLostRestartGameState(void) {
 }
 
 int main(void) {
+	TestPureJoinVersion();
 	TestLostRestartGameState();
 	TestMissingChecksums();
 	TestDownloadAndNewGamestate();
