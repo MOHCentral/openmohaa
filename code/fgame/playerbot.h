@@ -35,6 +35,8 @@ typedef struct nodeAttract_s {
 } nodeAttract_t;
 
 class BotController;
+class BotRotation;
+class FuncLadder;
 
 class BotMovement
 {
@@ -44,7 +46,8 @@ public:
 
     void SetControlledEntity(Player *newEntity);
 
-    void MoveThink(usercmd_t& botcmd);
+    void MoveThink(usercmd_t& botcmd, BotRotation& rotation);
+    bool ShouldAvoidLadder(const Entity *ladder) const;
 
     void AvoidPath(
         Vector vPos,
@@ -66,6 +69,7 @@ public:
     Vector GetCurrentPathDirection() const;
 
 private:
+    void   MoveOnLadder(FuncLadder *ladder, usercmd_t& botcmd, BotRotation& rotation);
     Vector CalculateDir(const Vector& delta) const;
     Vector CalculateRelativeWishDirection(const Vector& dir) const;
     void   CheckAttractiveNodes();
@@ -102,6 +106,20 @@ private:
     int    m_iLastBlockTime;
     int    m_iTempAwayState;
     bool   m_bPathing;
+
+    enum class LadderMove {
+        Climbing,
+        Backtracking,
+        Jumping
+    };
+
+    SafePtr<Entity> m_pLadder;
+    SafePtr<Entity> m_pFailedLadder;
+    LadderMove      m_ladderMove            = LadderMove::Climbing;
+    bool            m_bClimbUp              = false;
+    float           m_fLadderProgressHeight = 0.0f;
+    int             m_iLadderProgressTime   = 0;
+    int             m_iLadderRetryTime      = 0;
 
     ///
     /// Collision detection
@@ -235,6 +253,7 @@ private:
     void        State_BeginAttack(void);
     void        State_EndAttack(void);
     void        State_Attack(void);
+    void        State_AttackGrenade(Weapon& weapon);
     bool        IsValidEnemy(Sentient *sent) const;
 
     static void InitState_Grenade(botfunc_t *func);
