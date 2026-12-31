@@ -505,7 +505,7 @@ void CG_DrawZoomOverlay()
         return;
     }
 
-    if (cg.snap->ps.activeItems[1] >= 0) {
+    if (cg.snap->ps.activeItems[1] >= 0 && cg.snap->ps.activeItems[1] < MAX_WEAPONS) {
         weaponstring = CG_ConfigString(CS_WEAPONS + cg.snap->ps.activeItems[1]);
     }
 
@@ -569,9 +569,15 @@ void CG_DrawZoomOverlay()
             CG_DrawOverlayMiddle(cgs.media.zoomOverlayShader, cg.zoomOverlayAlpha);
         }
         break;
-    case ZoomOverlayType::Custom:
-        CG_DrawOverlayFullScreen(cg.customZoomOverlayShader, cg.zoomOverlayAlpha);
+    case ZoomOverlayType::Custom: {
+        // Custom overlays contain the full image. Stock overlays mirror a quadrant.
+        vec4_t color = {1.0f, 1.0f, 1.0f, cg.zoomOverlayAlpha};
+        cgi.R_SetColor(color);
+        cgi.R_DrawStretchPic(
+            0, 0, cgs.glconfig.vidWidth, cgs.glconfig.vidHeight, 0, 0, 1, 1, cg.customZoomOverlayShader
+        );
         break;
+    }
     default:
         CG_DrawOverlayMiddle(cgs.media.zoomOverlayShader, cg.zoomOverlayAlpha);
         break;
