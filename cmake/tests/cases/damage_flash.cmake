@@ -1,0 +1,5 @@
+add_executable(test_damage_flash ${CMAKE_SOURCE_DIR}/tests/test_damage_flash.cpp)
+target_compile_features(test_damage_flash PRIVATE cxx_std_17)
+target_include_directories(test_damage_flash PRIVATE ${SOURCE_DIR})
+add_test(NAME test_damage_flash COMMAND test_damage_flash)
+set_tests_properties(test_damage_flash PROPERTIES TIMEOUT 15)

@@ -592,31 +592,50 @@ Load saved bans from file.
 */
 static void SV_RehashBans_f(void)
 {
-	int index, filelen;
+	int index;
+	long filelen;
 	fileHandle_t readfrom;
 	char *textbuf, *curpos, *newlinepos, *endpos;
 	char filepath[MAX_QPATH];
 	
-	serverBansCount = 0;
-	
 	if(!sv_banFile->string || !*sv_banFile->string)
+	{
+		serverBansCount = 0;
 		return;
+	}
 
 	Com_sprintf(filepath, sizeof(filepath), "%s/%s", FS_GetCurrentGameDir(), sv_banFile->string);
 
-	if((filelen = FS_BaseDir_FOpenFileRead(filepath, &readfrom)) >= 0)
+	filelen = FS_BaseDir_FOpenFileRead_PreferHomeState(filepath, &readfrom);
+	if(filelen == FS_BASEDIR_READ_NOT_FOUND)
+	{
+		serverBansCount = 0;
+	}
+	else if(filelen < 0 || filelen > INT_MAX)
+	{
+		if(readfrom)
+			FS_FCloseFile(readfrom);
+		Com_Printf("WARNING: Couldn't read ban file %s.\n", filepath);
+	}
+	else
 	{
 		if(filelen < 2)
 		{
-			// Don't bother if file is too short.
 			FS_FCloseFile(readfrom);
+			serverBansCount = 0;
 			return;
 		}
 
-		curpos = textbuf = Z_Malloc(filelen);
+		curpos = textbuf = Z_Malloc((int)filelen);
 		
-		filelen = FS_Read(textbuf, filelen, readfrom);
+		size_t bytesRead = FS_Read(textbuf, filelen, readfrom);
 		FS_FCloseFile(readfrom);
+		if(bytesRead != (size_t)filelen)
+		{
+			Com_Printf("WARNING: Couldn't read ban file %s.\n", filepath);
+			Z_Free(textbuf);
+			return;
+		}
 		
 		endpos = textbuf + filelen;
 		
