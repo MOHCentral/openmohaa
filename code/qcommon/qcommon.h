@@ -776,6 +776,7 @@ int		FS_GetModList(  char *listbuf, int bufsize );
 void	FS_GetModDescription(const char* modDir, char* description, int descriptionLen);
 
 fileHandle_t	FS_FOpenFileWrite_HomeConfig( const char *filename );
+enum { FS_HOMECONFIG_READ_ERROR = -2, FS_HOMECONFIG_NOT_FOUND = -1 };
 long	FS_FOpenFileRead_HomeConfig( const char *filename, fileHandle_t *file );
 fileHandle_t	FS_FOpenFileWrite_HomeData( const char *filename );
 fileHandle_t	FS_FOpenFileWrite_HomeState( const char *filename );
