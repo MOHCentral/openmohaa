@@ -90,6 +90,7 @@ BotController::~BotController()
         controlledEnt->delegate_killed.Remove(delegateHandle_killed);
         controlledEnt->delegate_stufftext.Remove(delegateHandle_stufftext);
         controlledEnt->delegate_spawned.Remove(delegateHandle_spawned);
+        controlledEnt->delegate_damage.Remove(delegateHandle_coverDamage);
     }
 }
 
@@ -890,6 +891,7 @@ bool BotController::CheckCondition_Attack(void)
 
 void BotController::State_EndAttack(void)
 {
+    StopCombatCover();
     m_botCmd.buttons &= ~(BUTTON_ATTACKLEFT | BUTTON_ATTACKRIGHT);
     controlledEnt->ZoomOff();
 }
@@ -909,12 +911,14 @@ void BotController::State_Attack(void)
     bool    bFiring = false;
 
     if (pWeap && (pWeap->GetWeaponClass() & WEAPON_CLASS_GRENADE)) {
+        StopCombatCover();
         State_AttackGrenade(*pWeap);
         return;
     }
 
     if (!m_pEnemy || !IsValidEnemy(m_pEnemy)) {
         // Ignore dead enemies
+        StopCombatCover();
         m_iAttackTime = 0;
         return;
     }
@@ -928,6 +932,7 @@ void BotController::State_Attack(void)
 
     if (bCanSee) {
         if (!pWeap) {
+            StopCombatCover();
             return;
         }
 
@@ -942,7 +947,20 @@ void BotController::State_Attack(void)
                 m_iLastUnseenTime = 0;
             }
         }
+    }
 
+    if (bCanAttack) {
+        m_iAttackTime        = level.inttime + 1000;
+        m_iAttackStopAimTime = level.inttime + 3000;
+        m_iLastSeenTime      = level.inttime;
+        m_vLastEnemyPos      = m_pEnemy->origin;
+    }
+
+    if (UpdateCombatCover(pWeap, bCanAttack)) {
+        return;
+    }
+
+    if (bCanSee) {
         if (bCanAttack) {
             const int fireDelay                    = pWeap->FireDelay(FIRE_PRIMARY) * 1000;
             float     fPrimaryBulletRange          = pWeap->GetBulletRange(FIRE_PRIMARY) / 1.25f;
@@ -1059,11 +1077,6 @@ void BotController::State_Attack(void)
                     m_botCmd.buttons &= ~BUTTON_ATTACKRIGHT;
                 }
             }
-
-            m_iAttackTime        = level.inttime + 1000;
-            m_iAttackStopAimTime = level.inttime + 3000;
-            m_iLastSeenTime      = level.inttime;
-            m_vLastEnemyPos      = m_pEnemy->origin;
         }
     } else {
         m_botCmd.buttons &= ~(BUTTON_ATTACKLEFT | BUTTON_ATTACKRIGHT);
@@ -1432,6 +1445,8 @@ void BotController::ChoosePrimaryWeapon(void)
 
 void BotController::Spawned(void)
 {
+    StopCombatCover();
+    cover.nextSearch = 0;
     ClearEnemy();
     ResetObjectiveGoal();
     doorUse          = {};
@@ -1533,7 +1548,9 @@ void BotController::setControlledEntity(Player *player)
     delegateHandle_killed = player->delegate_killed.Add(std::bind(&BotController::Killed, this, std::placeholders::_1));
     delegateHandle_stufftext =
         player->delegate_stufftext.Add(std::bind(&BotController::EventStuffText, this, std::placeholders::_1));
-    delegateHandle_spawned = player->delegate_spawned.Add(std::bind(&BotController::Spawned, this));
+    delegateHandle_spawned     = player->delegate_spawned.Add(std::bind(&BotController::Spawned, this));
+    delegateHandle_coverDamage =
+        player->delegate_damage.Add(std::bind(&BotController::RecordCoverDamage, this, std::placeholders::_1));
 }
 
 Player *BotController::getControlledEntity() const
