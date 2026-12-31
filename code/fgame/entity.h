@@ -207,6 +207,7 @@ public:
     // spawning variables
     int        entnum;
     int        radnum;
+    int        mapEntityNum; // BSP spawn metadata. Leave the existing save layout intact.
     gentity_t *edict;
     gclient_t *client;
     int        spawnflags;
@@ -628,6 +629,7 @@ public:
     void         EventGetClassname(Event *ev);
     void         EventSetRadnum(Event *ev);
     void         EventGetRadnum(Event *ev);
+    void         EventGetMapEntityNum(Event *ev);
     void         EventSetRotatedBbox(Event *ev);
     void         EventGetRotatedBbox(Event *ev);
     void         MPrintf(const char *msg, ...);

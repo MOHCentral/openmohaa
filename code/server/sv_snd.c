@@ -32,7 +32,7 @@ SV_ClientSound
 void SV_ClientSound(client_t* client, vec3_t* org, int entnum, int channel, int sound_index, float volume, float mindist, float pitch, float maxdist, qboolean streamed) {
 	server_sound_t* sound;
 
-	if (client->state != CS_ACTIVE)
+	if (!sound_index || client->state != CS_ACTIVE)
 		return;
 
     if (client->number_of_server_sounds >= MAX_SERVER_SOUNDS)
@@ -69,6 +69,7 @@ SV_Sound
 void SV_Sound( vec3_t *org, int entnum, int channel, const char *sound_name, float volume, float mindist, float pitch, float maxdist, qboolean streamed )
 {
     int i;
+    int soundIndex = 0;
 
     for (i = 0; i < svs.iNumClients; i++)
     {
@@ -81,7 +82,14 @@ void SV_Sound( vec3_t *org, int entnum, int channel, const char *sound_name, flo
 			continue;
 		}
 
-        SV_ClientSound(client, org, entnum, channel, SV_SoundIndex(sound_name, streamed), volume, mindist, pitch, maxdist, streamed);
+        if (!soundIndex) {
+            soundIndex = SV_SoundIndex(sound_name, streamed);
+            if (!soundIndex) {
+                return;
+            }
+        }
+
+        SV_ClientSound(client, org, entnum, channel, soundIndex, volume, mindist, pitch, maxdist, streamed);
     }
 }
 

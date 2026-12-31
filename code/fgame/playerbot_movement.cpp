@@ -23,8 +23,13 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "playerbot.h"
 #include "debuglines.h"
+#include "misc.h"
 
 static int maxFallHeight = 400;
+
+static constexpr int   LADDER_STALL_TIME        = 2000;
+static constexpr int   LADDER_RETRY_DELAY       = 3000;
+static constexpr float LADDER_PROGRESS_DISTANCE = 8.0f;
 
 BotMovement::BotMovement()
 {
@@ -53,11 +58,12 @@ BotMovement::~BotMovement()
 void BotMovement::SetControlledEntity(Player *newEntity)
 {
     controlledEntity = newEntity;
+    m_pLadder        = nullptr;
+    m_pFailedLadder  = nullptr;
 }
 
-void BotMovement::MoveThink(usercmd_t& botcmd)
+void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
 {
-    Vector vAngles;
     Vector vWishDir;
     Vector vDelta;
 
@@ -65,6 +71,23 @@ void BotMovement::MoveThink(usercmd_t& botcmd)
     botcmd.rightmove   = 0;
 
     CheckAttractiveNodes();
+
+    if (auto *ladder = static_cast<FuncLadder *>(controlledEntity->GetLadder())) {
+        MoveOnLadder(ladder, botcmd, rotation);
+        return;
+    }
+
+    if (m_pLadder) {
+        botcmd.upmove = 0;
+        if (m_ladderMove != LadderMove::Climbing) {
+            m_pFailedLadder    = m_pLadder;
+            m_iLadderRetryTime = level.inttime + LADDER_RETRY_DELAY;
+            m_iCheckPathTime   = level.inttime;
+            m_iTempAwayState   = 0;
+            ClearMove();
+        }
+        m_pLadder = nullptr;
+    }
 
     if (!IsMoving() || !m_pPath) {
         return;
@@ -81,7 +104,7 @@ void BotMovement::MoveThink(usercmd_t& botcmd)
     if (level.inttime >= m_iLastMoveTime + 5000 && m_vCurrentOrigin != controlledEntity->origin) {
         m_vCurrentOrigin = controlledEntity->origin;
 
-        if (m_pPath->GetNodeCount() && !controlledEntity->GetLadder()) {
+        if (m_pPath->GetNodeCount()) {
             // recalculate paths because of a new origin
 
             PathSearchParameter parameters;
@@ -135,7 +158,7 @@ void BotMovement::MoveThink(usercmd_t& botcmd)
             ClearMove();
         }
 
-        if (!m_pPath->IsQuerying() && !controlledEntity->GetLadder()) {
+        if (!m_pPath->IsQuerying()) {
             if (controlledEntity->GetMoveResult() >= MOVERESULT_BLOCKED
                 || controlledEntity->velocity.lengthSquared() <= Square(8)) {
                 blocked = true;
@@ -249,6 +272,63 @@ void BotMovement::MoveThink(usercmd_t& botcmd)
     }
 }
 
+void BotMovement::MoveOnLadder(FuncLadder *ladder, usercmd_t& botcmd, BotRotation& rotation)
+{
+    const float height = controlledEntity->origin.z;
+    if (m_pLadder.Pointer() != ladder) {
+        m_pLadder               = ladder;
+        m_ladderMove            = LadderMove::Climbing;
+        m_bClimbUp              = height + controlledEntity->maxs.z <= ladder->absmax.z;
+        m_fLadderProgressHeight = height;
+        m_iLadderProgressTime   = level.inttime;
+    }
+
+    m_bJump = false;
+
+    const float gainedHeight = m_bClimbUp ? height - m_fLadderProgressHeight : m_fLadderProgressHeight - height;
+    if (g_navigation_legacy->integer) {
+        // Legacy paths have no ladder traversal.
+        m_ladderMove = LadderMove::Jumping;
+    } else if (gainedHeight >= LADDER_PROGRESS_DISTANCE) {
+        m_fLadderProgressHeight = height;
+        m_iLadderProgressTime   = level.inttime;
+    } else if (level.inttime - m_iLadderProgressTime >= LADDER_STALL_TIME) {
+        if (m_ladderMove == LadderMove::Climbing) {
+            // A blocked exit or rung can often be left by climbing back the way we came.
+            m_ladderMove            = LadderMove::Backtracking;
+            m_bClimbUp              = !m_bClimbUp;
+            m_fLadderProgressHeight = height;
+            m_iLadderProgressTime   = level.inttime;
+        } else {
+            m_ladderMove = LadderMove::Jumping;
+        }
+    }
+
+    // The ladder states read forward/backward input and view pitch to choose the climb animation.
+    // Keep that input steady even if the ground path changes while we are on the ladder.
+    Vector aim = ladder->getFacingAngles();
+    aim.x      = m_bClimbUp ? -60.0f : 60.0f;
+    rotation.SetTargetAngles(aim);
+
+    if (m_ladderMove == LadderMove::Jumping) {
+        // Use the ordinary ladder jump-off state and its collision-tested movement.
+        botcmd.upmove = botcmd.upmove ? 0 : 127;
+        return;
+    }
+
+    botcmd.forwardmove = 127;
+    botcmd.upmove      = 0;
+
+    if (m_ladderMove == LadderMove::Climbing && m_pPath && m_pPath->GetNodeCount()) {
+        m_pPath->UpdatePos(controlledEntity->origin);
+    }
+}
+
+bool BotMovement::ShouldAvoidLadder(const Entity *ladder) const
+{
+    return static_cast<Entity *>(m_pFailedLadder) == ladder && level.inttime < m_iLadderRetryTime;
+}
+
 Vector BotMovement::CalculateDir(const Vector& delta) const
 {
     Vector dir;
@@ -311,16 +391,6 @@ void BotMovement::CheckJump(usercmd_t& botcmd)
     Vector  dir;
     Vector  delta;
     trace_t trace;
-
-    if (controlledEntity->GetLadder()) {
-        if (g_navigation_legacy->integer) {
-            botcmd.upmove = botcmd.upmove ? 0 : 127;
-        } else if (!m_pPath->GetNodeCount()) {
-            // If the bot is not moving, cancel it
-            botcmd.upmove = botcmd.upmove ? 0 : 127;
-        }
-        return;
-    }
 
     if (!controlledEntity->groundentity && !controlledEntity->client->ps.walking) {
         // Falling
@@ -842,10 +912,6 @@ Vector BotMovement::FixDeltaFromCollision(const Vector& delta)
     Vector  front;
     float   dist;
     float   maxDist;
-
-    if (controlledEntity->GetLadder()) {
-        return delta;
-    }
 
     if (level.inttime < m_iCollisionCheckTime + 250 || m_bJump) {
         if (m_bAvoidCollision) {
