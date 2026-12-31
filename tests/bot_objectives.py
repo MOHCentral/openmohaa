@@ -27,7 +27,12 @@ main local.action local.site local.defender_number:
     if (local.action == "challenge")
     {
         local.defender = getentity local.defender_number
-        local.spawn = local.defender.origin
+        // Use an Axis start from the stock BSP for each approach. Random
+        // starts can put the defender several floors away from the trigger.
+        if (local.site == "v2_explode")
+            local.spawn = ( 1808 2504 -504 )
+        else
+            local.spawn = ( 1744 2832 8 )
         local.health = local.defender.health
 
         // Check both sides of the planter's view for an elevated defender.
@@ -35,20 +40,24 @@ main local.action local.site local.defender_number:
         local.visible = 0
         local.mins = local.defender.getmins
         local.maxs = local.defender.getmaxs
-        for (local.distance = 88; local.distance >= 56 && !local.visible; local.distance -= 16)
+        // A lower ceiling can block the highest position in the control room.
+        for (local.height = 96; local.height >= 24 && !local.visible; local.height *= 0.5)
         {
-            for (local.offset = -25; local.offset <= 25; local.offset += 50)
+            for (local.distance = 88; local.distance >= 40 && !local.visible; local.distance -= 16)
             {
-                local.yaw = self.angles[1] + local.offset
-                local.position = self.origin + (angles_toforward (0 local.yaw 0)) * local.distance + (0 0 96)
-                if (!(sighttrace (local.position + (0 0 1)) (local.position + (0 0 2)) 1 local.mins local.maxs))
-                    continue
-                local.defender.origin = local.position
-                // Player sight uses the eye position from the latest user command.
-                waitframe
-                local.visible = (self cansee local.defender 80)
-                if (local.visible)
-                    break
+                for (local.offset = -25; local.offset <= 25; local.offset += 50)
+                {
+                    local.yaw = self.angles[1] + local.offset
+                    local.position = self.origin + (angles_toforward (0 local.yaw 0)) * local.distance + (0 0 local.height)
+                    if (!(sighttrace (local.position + (0 0 1)) (local.position + (0 0 2)) 1 local.mins local.maxs))
+                        continue
+                    local.defender.origin = local.position
+                    // Player sight uses the eye position from the latest user command.
+                    waitframe
+                    local.visible = (self cansee local.defender 80)
+                    if (local.visible)
+                        break
+                }
             }
         }
         local.aimed = (self cansee local.defender 20)
@@ -77,6 +86,7 @@ main local.action local.site local.defender_number:
         local.live = (local.bomb.live == 1)
         local.defender notarget 1
         local.defender.origin = local.spawn
+        local.defender.velocity = ( 0 0 0 )
         local.defender.health = local.health
         println "objective test: combat released=" local.released " fired=" local.fired " hit=" local.hit " live=" local.live
         end
@@ -180,6 +190,8 @@ def stock_server(server, game, data):
             "sv_maxbots": 2,
             "sv_numbots": 2,
             "sv_sharedbots": 0,
+            "g_bot0_team": "allies",
+            "g_bot1_team": "axis",
             "g_bot_weapons": "smg",
             "g_bot_objectives_debug": 1,
             "developer": 1,
@@ -251,10 +263,13 @@ def test_stock_round(server):
     server.send("g_bot_objectives 1")
 
     goal = server.expect(fr"bot objective: {allies.name} plant (\w+) \((\d+) units away\)", 10)
-    site = goal[1]
     if int(goal[2]) <= 128:
         raise AssertionError(goal[0])
-    server.expect(fr"bot objective: {allies.name} use {site}\b", 125)
+    # A path retry can change sites before the first press. Interrupt that
+    # press before the planter has time to arm either bomb.
+    site = server.expect(fr"bot objective: {allies.name} use (\w+)\b", 125)[1]
+    if site != goal[1] and not re.search(fr"bot objective: {allies.name} plant {site}\b", server.output()):
+        raise AssertionError(f"Used {site} without selecting a new planting goal")
     state = server.state(allies, site)
     if state != BombState(0, 0, 0, 1):
         raise AssertionError(state)

@@ -41,7 +41,7 @@ def check(args, root):
     home = root / "home"
     home.mkdir()
     server = shutil.copy2(args.server, root / "omohaaded")
-    shutil.copy2(args.game, root / ("game" + args.game.suffix))
+    shutil.copy2(args.game, root / args.game.name)
     settings = {
         "fs_basepath": root, "fs_homepath": home, "com_target_game": args.target,
         "dedicated": 1, "net_enabled": 0, "sv_gamespy": 0, "com_updatecheck_enabled": 0,

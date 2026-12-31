@@ -38,6 +38,7 @@ typedef struct nodeAttract_s {
 
 class BotController;
 class BotRotation;
+class Door;
 class FuncLadder;
 
 class BotMovement
@@ -50,6 +51,7 @@ public:
 
     void MoveThink(usercmd_t& botcmd, BotRotation& rotation);
     bool ShouldAvoidLadder(const Entity *ladder) const;
+    Entity *GetLadderClimbBlocker() const;
 
     void AvoidPath(
         Vector vPos,
@@ -71,11 +73,21 @@ public:
     Vector GetCurrentPathDirection() const;
 
 private:
+    enum class RecoveryMove {
+        FollowPath,
+        Step,
+        Wait
+    };
+
+    RecoveryMove UpdateStallRecovery(Vector& delta);
+    bool         CanTakeRecoveryStep(const Vector& target) const;
+
     void   MoveOnLadder(FuncLadder *ladder, usercmd_t& botcmd, BotRotation& rotation);
     Vector CalculateDir(const Vector& delta) const;
     Vector CalculateRelativeWishDirection(const Vector& dir) const;
     void   CheckAttractiveNodes();
     void   CheckEndPos(Entity *entity);
+    bool   CheckCrouch(usercmd_t& botcmd, bool wasCrouchPressed);
     void   CheckJump(usercmd_t& botcmd);
     void   CheckJumpOverEdge(usercmd_t& botcmd);
     void   NewMove();
@@ -108,6 +120,21 @@ private:
     int    m_iLastBlockTime;
     int    m_iTempAwayState;
     bool   m_bPathing;
+    bool   m_bAutoCrouched = false;
+
+    struct {
+        Vector destination;
+        Vector previousOrigin;
+        Vector lastOrigin;
+        Vector firstAttemptOrigin;
+        Vector stepTarget;
+        int    lastThink      = -1;
+        int    nextSample     = 0;
+        int    stalledSamples = 0;
+        int    attempts       = 0;
+        int    stepUntil      = 0;
+        int    retryAt        = 0;
+    } m_recovery;
 
     enum class LadderMove {
         Climbing,
@@ -215,7 +242,19 @@ private:
         int               holdUntil     = 0;
     } cover;
 
+    struct GrenadeLeadSample {
+        SafePtr<Sentient> enemy;
+        Vector            origin;
+        int               time = 0;
+    } grenadeLeadSample;
+
     struct ObjectiveGoal {
+        enum class Role {
+            Unassigned,
+            Interact,
+            Guard
+        };
+
         struct Retry {
             SafePtr<Entity> bomb;
             int             until;
@@ -226,8 +265,10 @@ private:
         std::vector<Retry> retries;
         teamtype_t         team         = TEAM_NONE;
         teamtype_t         plantingTeam = TEAM_NONE;
+        Role               role         = Role::Unassigned;
         Vector             destination{0, 0, 0};
         int                nextSearch      = 0;
+        int                nextGuardMove   = 0;
         int                waitForAimUntil = 0;
         int                readyAt         = 0;
         int                holdUntil       = 0;
@@ -235,6 +276,13 @@ private:
         bool               wantsUse        = false;
         bool               holdingUse      = false;
     } objective;
+
+    struct DoorUse {
+        SafePtr<Door> master;
+        Vector        approachOrigin{0, 0, 0};
+        int           nextPress = 0;
+        int           presses   = 0;
+    } doorUse;
 
     // Input
     usercmd_t  m_botCmd;
@@ -262,9 +310,11 @@ private:
     void    UseWeaponWithAmmo(void);
     void    ChoosePrimaryWeapon(void);
 
-    void CheckUse(void);
-    bool CheckWindows(void);
-    void CheckValidWeapon(void);
+    void    CheckUse(void);
+    Entity *GetPathBlocker();
+    void    TryUseDoor(Door& door);
+    bool    CheckWindows(void);
+    void    CheckValidWeapon(void);
 
     void State_DefaultBegin(void);
     void State_DefaultEnd(void);
@@ -288,6 +338,7 @@ private:
     void        State_EndAttack(void);
     void        State_Attack(void);
     void        State_AttackGrenade(Weapon& weapon);
+    Vector      LeadGrenadeAim(Sentient& enemy, float remainingChargeTime);
     bool        IsValidEnemy(Sentient *sent) const;
 
     void RecordCoverDamage(const Event& ev);
@@ -311,7 +362,10 @@ private:
     static void InitState_Objective(botfunc_t *func);
     bool        CheckCondition_Objective(void);
     void        State_Objective(void);
-    void        FindObjectiveGoal(bool planting);
+    void        State_ObjectiveGuard(void);
+    bool        HasValidObjectiveGoal(bool planting) const;
+    bool        TeammateClaimsObjective(Entity *trigger) const;
+    void        FindObjectiveGoal(bool planting, bool teamwork);
     void        ClearObjectiveGoal(void);
     void        ResetObjectiveGoal(void);
     void        RetryObjectiveGoal(void);

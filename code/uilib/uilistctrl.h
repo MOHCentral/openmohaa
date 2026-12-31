@@ -91,7 +91,8 @@ protected:
     void       OnSizeChanged(Event *ev);
     void       DrawColumns(void);
     void       DrawContent(void);
-    int        getItemHeight(int item);
+    int        getItemPadding();
+    int        getItemHeight(int item, int padding);
     bool       ClipColumn(const UIRect2D& rect);
     void       RestoreClip();
 

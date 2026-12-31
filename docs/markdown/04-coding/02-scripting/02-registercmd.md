@@ -14,7 +14,7 @@ on_example local.first local.second:
 end
 ```
 
-The assignment returns `1` when registration succeeds. Names are case insensitive. Registering the same name again replaces its label. An empty name, a name with whitespace or `;`, or a name reserved by a built-in game command is rejected with a script error. Core engine commands such as `status` keep their built-in behavior, so choose a unique name.
+The assignment returns `1` when registration succeeds. Names are case insensitive. Registering the same name again replaces its label. Passing `NIL` returns `0` and leaves any existing handler in place. An empty name, a name with whitespace or `;`, or a name reserved by a built-in game command is rejected with a script error. Core engine commands such as `status` keep their built-in behavior, so choose a unique name.
 
 The server calls the label once per matching command. Its parameters are the command arguments in order, without the command name. For a client command, `self` is the player. For a dedicated server console command, `self` is null. Use ordinary script label parameters (`local.first`, `local.second`, and so on) to read the arguments. Any connected player can invoke a registered command. Check the caller and arguments in the handler before performing privileged actions.
 
