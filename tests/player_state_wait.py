@@ -55,7 +55,17 @@ SCRIPT = """main:
     local.player waitforplayerstate torso raise_weapon
     println "STATE_TEST IMMEDIATE_RETURNED"
     wait 0.2
+    local.player forcelegsstate CROUCH_IDLE
+    local.player thread await_reset
+    println "STATE_TEST RESETTING"
+    local.player resetstate
+    local.player waitforplayerstate legs STAND
     println "STATE_TEST PASS"
+end
+
+await_reset:
+    self waitforplayerstate legs STAND
+    println "STATE_TEST RESET_DONE"
 end
 
 await_torso:
@@ -154,6 +164,8 @@ def run(server, game, data):
                     "STATE_TEST TORSO_FORCING",
                     "STATE_TEST TORSO_DONE",
                     "STATE_TEST IMMEDIATE_RETURNED",
+                    "STATE_TEST RESETTING",
+                    "STATE_TEST RESET_DONE",
                     "STATE_TEST PASS",
                 )
                 positions = [output.find(marker) for marker in expected]

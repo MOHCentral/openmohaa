@@ -5133,6 +5133,8 @@ void Player::ResetState(Event *ev)
 {
     movecontrol = MOVECONTROL_LEGS;
     LoadStateTable();
+    // Reset installs both states directly, outside EvaluateState.
+    NotifyStateWaiters(true, true);
 }
 
 void Player::StartPush(void)
@@ -5416,6 +5418,8 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
     // When the state changes, we reevaluate the state so that if the
     // conditions aren't met in the new state, we don't play one frame of
     // the animation for that state before going to the next state.
+    // A torso transition can replace the legs state before its own evaluation.
+    startstate_Legs  = currentState_Legs;
     startstate_Torso = laststate_Torso = currentState_Torso;
     count                              = 0;
     do {
@@ -5557,7 +5561,7 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
     // When the state changes, we reevaluate the state so that if the
     // conditions aren't met in the new state, we don't play one frame of
     // the animation for that state before going to the next state.
-    startstate_Legs = laststate_Legs = currentState_Legs;
+    laststate_Legs = currentState_Legs;
     if (movecontrol == MOVECONTROL_LEGS) {
         count = 0;
         do {
@@ -5681,18 +5685,23 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
     // This is so we don't remember pain when we change to a state that has a PAIN condition
     pain = 0;
 
-    // Resume only threads waiting for a state that is actually active at the
-    // end of evaluation. Keep notifications after state and animation updates.
+    NotifyStateWaiters(startstate_Torso != currentState_Torso, startstate_Legs != currentState_Legs);
+}
+
+void Player::NotifyStateWaiters(bool torsoChanged, bool legsChanged)
+{
+    if (!torsoChanged && !legsChanged) {
+        return;
+    }
+
+    // Snapshot both names before resuming a script that can change or remove the player.
     str torsoWait;
     str legsWait;
-    if (startstate_Torso != currentState_Torso && currentState_Torso) {
+    if (torsoChanged && currentState_Torso) {
         torsoWait = PlayerStateWaitName("torso", currentState_Torso->getName());
     }
-    if (startstate_Legs != currentState_Legs && currentState_Legs) {
+    if (legsChanged && currentState_Legs) {
         legsWait = PlayerStateWaitName("legs", currentState_Legs->getName());
-    }
-    if (!torsoWait.length() && !legsWait.length()) {
-        return;
     }
 
     SafePtr<Player> self = this;

@@ -603,6 +603,7 @@ public:
     void InitTorsoStateTable(void);
     void LoadStateTable(void);
     void ResetState(Event *ev);
+    void NotifyStateWaiters(bool torsoChanged, bool legsChanged);
     void EvaluateState(State *forceTorso = NULL, State *forceLegs = NULL);
 
     void     CheckGround(void) override;
