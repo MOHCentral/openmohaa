@@ -205,6 +205,7 @@ public:
     ~DM_Manager();
 
     void InitGame(void);
+    void RefreshSpawnpoints(void);
     void AddPlayer(Player *player);
     bool JoinTeam(Player *player, teamtype_t teamType);
     void LeaveTeam(Player *player);

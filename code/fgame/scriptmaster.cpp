@@ -66,6 +66,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #endif
 
 con_set<str, ScriptThreadLabel> m_scriptCmds;
+extern Event EV_ScriptThread_RegisterCommand;
 
 str      vision_current;
 qboolean disable_team_change;
@@ -603,6 +604,11 @@ void ScriptMaster::InitConstStrings(void)
 
     for (en.NextValue(); en.CurrentValue() != NULL; en.NextValue()) {
         eventDef    = en.CurrentValue();
+#if defined(GAME_DLL)
+        if (g_target_game == TG_MOH && (eventDef->flags & EV_EXPANSIONONLY)) {
+            continue;
+        }
+#endif
         eventnum    = (*en.CurrentKey())->eventnum;
         str command = eventDef->command.c_str();
 
@@ -614,6 +620,11 @@ void ScriptMaster::InitConstStrings(void)
 
         if (eventDef->type == EV_NORMAL) {
             Event::normalCommandList[name] = eventnum;
+            // registercmd also supports the documented assignment form. Reuse
+            // its normal event number so existing compiled scripts keep working.
+            if (*en.CurrentKey() == &EV_ScriptThread_RegisterCommand) {
+                Event::returnCommandList[name] = eventnum;
+            }
         } else if (eventDef->type == EV_RETURN) {
             Event::returnCommandList[name] = eventnum;
         } else if (eventDef->type == EV_GETTER) {
@@ -764,6 +775,8 @@ void ScriptMaster::Reset(qboolean samemap)
 #endif
 
     if (!samemap) {
+        // Labels refer to GameScripts released by CloseGameScript below.
+        m_scriptCmds.clear();
         for (int i = SE_DEFAULT + 1; i < SE_MAX; i++) {
             const auto type = static_cast<scriptedEvType_t>(i);
             if (reborn::UnregisterEvent(type, scriptedEvents) == reborn::UnregisterResult::Removed) {

@@ -23,7 +23,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // DESCRIPTION:
 // Some tools used to drawing 2d stuff
 
+#include "cg_crosshair_layout.h"
 #include "cg_local.h"
+#include "cg_zoom_overlay.h"
 
 /*
 ================
@@ -494,63 +496,91 @@ void CG_DrawOverlayFullScreen(qhandle_t handle, float fAlpha)
 
 void CG_DrawZoomOverlay()
 {
-    static int   zoomType;
-    static float fAlpha;
-    const char  *weaponstring;
-    qboolean     bDrawOverlay;
+    const char      *weaponstring;
+    ZoomOverlayType  zoomType;
+    char             customShaderName[MAX_QPATH];
 
     weaponstring = "";
-    bDrawOverlay = qtrue;
 
     if (!cg.snap) {
         return;
     }
 
-    if (cg.snap->ps.activeItems[1] >= 0) {
+    if (cg.snap->ps.activeItems[1] >= 0 && cg.snap->ps.activeItems[1] < MAX_WEAPONS) {
         weaponstring = CG_ConfigString(CS_WEAPONS + cg.snap->ps.activeItems[1]);
     }
 
-    if (!Q_stricmp(weaponstring, "Spy Camera")) {
-        zoomType = 2;
-    } else if (!Q_stricmp(weaponstring, "Binoculars")) {
-        zoomType = 3;
-    } else {
-        if (cg.snap->ps.stats[STAT_INZOOM] && cg.snap->ps.stats[STAT_INZOOM] <= 30) {
-            if (!Q_stricmp(weaponstring, "KAR98 - Sniper")) {
-                zoomType = 1;
-            } else {
-                zoomType = 0;
+    // The item name is already sent in CS_WEAPONS. A matching optional shader
+    // lets custom items use their own artwork without changing the protocol.
+    if (cg.snap->ps.stats[STAT_INZOOM] > 0 && cg.snap->ps.stats[STAT_INZOOM] <= 30
+        && !CG_ZoomItemNameEquals(weaponstring, "Spy Camera")
+        && !CG_ZoomItemNameEquals(weaponstring, "Binoculars")
+        && !CG_ZoomItemNameEquals(weaponstring, "KAR98 - Sniper")) {
+        if (Q_stricmp(cg.zoomOverlayItem, weaponstring)) {
+            Q_strncpyz(cg.zoomOverlayItem, weaponstring, sizeof(cg.zoomOverlayItem));
+            cg.customZoomOverlayShader = 0;
+            if (CG_BuildZoomOverlayName(weaponstring, customShaderName, sizeof(customShaderName))) {
+                cg.customZoomOverlayShader = cgi.R_RegisterShaderNoMip(customShaderName);
             }
-        } else {
-            bDrawOverlay = qfalse;
         }
     }
 
-    if (bDrawOverlay) {
-        fAlpha += cg.frametime * 0.015;
-        if (fAlpha > 1.0) {
-            fAlpha = 1.0;
+    zoomType = CG_SelectZoomOverlay(
+        weaponstring, cg.snap->ps.stats[STAT_INZOOM], cg.customZoomOverlayShader != 0
+    );
+
+    if (zoomType != ZoomOverlayType::None) {
+        cg.zoomOverlayType = static_cast<int>(zoomType);
+        cg.zoomOverlayAlpha += cg.frametime * 0.015;
+        if (cg.zoomOverlayAlpha > 1.0) {
+            cg.zoomOverlayAlpha = 1.0;
         }
     } else {
-        fAlpha -= cg.frametime * 0.015;
-        if (fAlpha < 0.0) {
-            fAlpha = 0.0;
+        cg.zoomOverlayAlpha -= cg.frametime * 0.015;
+        if (cg.zoomOverlayAlpha < 0.0) {
+            cg.zoomOverlayAlpha = 0.0;
         }
 
-        if (!fAlpha) {
+        if (!cg.zoomOverlayAlpha) {
             return;
         }
     }
 
-    switch (zoomType) {
-    case 1:
-        CG_DrawOverlayTopBottom(cgs.media.kar98TopOverlayShader, cgs.media.kar98BottomOverlayShader, fAlpha);
+    switch (static_cast<ZoomOverlayType>(cg.zoomOverlayType)) {
+    case ZoomOverlayType::Kar98:
+        if (cgs.media.kar98TopOverlayShader && cgs.media.kar98BottomOverlayShader) {
+            CG_DrawOverlayTopBottom(
+                cgs.media.kar98TopOverlayShader, cgs.media.kar98BottomOverlayShader, cg.zoomOverlayAlpha
+            );
+            break;
+        }
+        CG_DrawOverlayMiddle(cgs.media.zoomOverlayShader, cg.zoomOverlayAlpha);
         break;
-    case 3:
-        CG_DrawOverlayFullScreen(cgs.media.binocularsOverlayShader, fAlpha);
+    case ZoomOverlayType::Binoculars:
+        if (cgs.media.binocularsOverlayShader) {
+            CG_DrawOverlayFullScreen(cgs.media.binocularsOverlayShader, cg.zoomOverlayAlpha);
+        } else {
+            CG_DrawOverlayMiddle(cgs.media.zoomOverlayShader, cg.zoomOverlayAlpha);
+        }
         break;
+    case ZoomOverlayType::SpyCamera:
+        if (cgs.media.cameraOverlayShader) {
+            CG_DrawOverlayFullScreen(cgs.media.cameraOverlayShader, cg.zoomOverlayAlpha);
+        } else {
+            CG_DrawOverlayMiddle(cgs.media.zoomOverlayShader, cg.zoomOverlayAlpha);
+        }
+        break;
+    case ZoomOverlayType::Custom: {
+        // Custom overlays contain the full image. Stock overlays mirror a quadrant.
+        vec4_t color = {1.0f, 1.0f, 1.0f, cg.zoomOverlayAlpha};
+        cgi.R_SetColor(color);
+        cgi.R_DrawStretchPic(
+            0, 0, cgs.glconfig.vidWidth, cgs.glconfig.vidHeight, 0, 0, 1, 1, cg.customZoomOverlayShader
+        );
+        break;
+    }
     default:
-        CG_DrawOverlayMiddle(cgs.media.zoomOverlayShader, fAlpha);
+        CG_DrawOverlayMiddle(cgs.media.zoomOverlayShader, cg.zoomOverlayAlpha);
         break;
     }
 }
@@ -1355,6 +1385,7 @@ void CG_DrawCrosshair()
 {
     centity_t *friendEnt;
     qhandle_t  shader;
+    bool       friendly = false;
     vec3_t     forward;
     vec3_t     end;
     vec3_t     mins, maxs;
@@ -1411,6 +1442,7 @@ void CG_DrawCrosshair()
                 || ((myFlags & EF_AXIS) && (friendEnt->currentState.eFlags & EF_AXIS))) {
                 // friend
                 if (cg.snap->ps.stats[STAT_CROSSHAIR]) {
+                    friendly = true;
                     shader = cgi.R_RegisterShaderNoMip(cg_crosshair_friend->string);
                     if (!shader) {
                         // Fixed in OPM
@@ -1437,13 +1469,26 @@ void CG_DrawCrosshair()
     }
 
     if (shader) {
-        width  = cgi.R_GetShaderWidth(shader) * cgs.uiHiResScale[0];
-        height = cgi.R_GetShaderHeight(shader) * cgs.uiHiResScale[1];
-        x      = (cgs.glconfig.vidWidth - width) * 0.5f;
-        y      = (cgs.glconfig.vidHeight - height) * 0.5f;
+        const crosshair_layout::Rect rect = crosshair_layout::Calculate(
+            cgs.glconfig.vidWidth,
+            cgs.glconfig.vidHeight,
+            cgi.R_GetShaderWidth(shader),
+            cgi.R_GetShaderHeight(shader),
+            cgs.uiHiResScale[0],
+            cgs.uiHiResScale[1],
+            cg_crosshair_size->value,
+            cg_crosshair_friend_size->value,
+            friendly
+        );
+        x = rect.x;
+        y = rect.y;
+        width = rect.width;
+        height = rect.height;
 
-        cgi.R_SetColor(NULL);
-        cgi.R_DrawStretchPic(x, y, width, height, 0, 0, 1, 1, shader);
+        if (width > 0 && height > 0) {
+            cgi.R_SetColor(NULL);
+            cgi.R_DrawStretchPic(x, y, width, height, 0, 0, 1, 1, shader);
+        }
     }
 }
 

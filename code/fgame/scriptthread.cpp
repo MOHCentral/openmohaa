@@ -37,6 +37,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "weaputils.h"
 #include "consoleevent.h"
 #include "console_command.h"
+#include "gamecmds.h"
 #include "player.h"
 #include "lightstyleclass.h"
 #include "debuglines.h"
@@ -457,6 +458,28 @@ Event EV_ScriptThread_GetEntByEntnum // Added in 2.30
      "Gets the specified entity",
      EV_RETURN
 );
+// Keep these events together after the existing item and player events.
+// Savegames reference the numeric IDs assigned during registration.
+Event EV_Entity_GetMapEntityNum
+(
+    "mapentitynum",
+    EV_DEFAULT,
+    NULL,
+    NULL,
+    "The entity's index in the BSP entity list, or -1 for a runtime entity.",
+    EV_GETTER,
+    Event::RegistrationOrder::Append
+);
+Event EV_ScriptThread_GetMapEntity
+(
+    "getmapentity",
+    EV_CHEAT,
+    "i",
+    "map_entity_number",
+    "Gets an entity by its zero-based position in the BSP entity list, independent of client and bot slots.",
+    EV_RETURN,
+    Event::RegistrationOrder::Append
+);
 Event EV_ScriptThread_RemoveEnt
 (
     "removeent",
@@ -464,6 +487,16 @@ Event EV_ScriptThread_RemoveEnt
     "i",
     "ent_num",
     "Removes the specified entity."
+);
+Event EV_ScriptThread_RemoveMapEntity
+(
+    "removemapentity",
+    EV_CHEAT,
+    "i",
+    "map_entity_number",
+    "Removes an entity by its zero-based position in the BSP entity list. Does not remove runtime entities.",
+    EV_NORMAL,
+    Event::RegistrationOrder::Append
 );
 // Changed in OPM
 //  Allow including/excluding sub-classes
@@ -1176,7 +1209,7 @@ Event EV_ScriptThread_RegisterCommand
     EV_DEFAULT,
     "ss",
     "name label",
-    "Registers a command.",
+    "Registers a map-scoped command and returns 1. Re-registering the name replaces its label.",
     EV_NORMAL
 );
 
@@ -2004,6 +2037,7 @@ Event EV_ScriptThread_TypeOf
     "Returns the type of variable",
     EV_RETURN
 );
+// Savegames store event IDs. Append these after the existing player and map events.
 Event EV_ScriptThread_Md5File
 (
     "md5file",
@@ -2011,7 +2045,28 @@ Event EV_ScriptThread_Md5File
     "s",
     "filename",
     "Returns the MD5 checksum of a game-relative file.",
-    EV_RETURN
+    EV_RETURN,
+    Event::RegistrationOrder::Append
+);
+Event EV_Player_Keypress
+(
+    "keyp",
+    EV_CONSOLE,
+    "S",
+    "key",
+    "Send a key ID to subscribed scripts.",
+    EV_NORMAL,
+    Event::RegistrationOrder::Append
+);
+Event EV_Player_ServerCommand
+(
+    "scmd",
+    EV_CONSOLE,
+    "sS",
+    "command arguments",
+    "Send a command and its arguments to subscribed scripts.",
+    EV_NORMAL,
+    Event::RegistrationOrder::Append
 );
 Event EV_ScriptThread_Md5String
 (
@@ -2216,7 +2271,9 @@ CLASS_DECLARATION(Listener, ScriptThread, NULL) {
     {&EV_ScriptThread_AllAIOn,                 &ScriptThread::SetAllAIOn              },
     {&EV_ScriptThread_KillEnt,                 &ScriptThread::KillEnt                 },
     {&EV_ScriptThread_GetEntByEntnum,          &ScriptThread::GetEntByEntnum          },
+    {&EV_ScriptThread_GetMapEntity,            &ScriptThread::GetMapEntity            },
     {&EV_ScriptThread_RemoveEnt,               &ScriptThread::RemoveEnt               },
+    {&EV_ScriptThread_RemoveMapEntity,         &ScriptThread::RemoveMapEntity         },
     {&EV_ScriptThread_KillClass,               &ScriptThread::KillClass               },
     {&EV_ScriptThread_RemoveClass,             &ScriptThread::RemoveClass             },
     {&EV_ScriptThread_SetLightStyle,           &ScriptThread::SetLightStyle           },
@@ -3516,6 +3573,32 @@ void ScriptThread::GetEntByEntnum(Event *ev)
     ev->AddEntity(ent);
 }
 
+static Entity *FindMapEntity(int mapEntityNum)
+{
+    if (mapEntityNum == 0) {
+        return world;
+    }
+
+    for (int i = game.maxclients; i < globals.num_entities; ++i) {
+        gentity_t *edict = &g_entities[i];
+        if (edict->inuse && edict->entity && edict->entity->mapEntityNum == mapEntityNum) {
+            return edict->entity;
+        }
+    }
+
+    return NULL;
+}
+
+void ScriptThread::GetMapEntity(Event *ev)
+{
+    int mapEntityNum = ev->GetInteger(1);
+    if (mapEntityNum < 0) {
+        throw ScriptException("Map entity number must be non-negative.\n");
+    }
+
+    ev->AddEntity(FindMapEntity(mapEntityNum));
+}
+
 void ScriptThread::RemoveEnt(Event *ev)
 {
     int     num;
@@ -3538,6 +3621,19 @@ void ScriptThread::RemoveEnt(Event *ev)
     }
 
     ent->PostEvent(EV_Remove, 0);
+}
+
+void ScriptThread::RemoveMapEntity(Event *ev)
+{
+    int mapEntityNum = ev->GetInteger(1);
+    if (mapEntityNum <= 0) {
+        throw ScriptException("Map entity number must be greater than zero.\n");
+    }
+
+    Entity *ent = FindMapEntity(mapEntityNum);
+    if (ent) {
+        ent->PostEvent(EV_Remove, 0);
+    }
 }
 
 void ScriptThread::KillClass(Event *ev)
@@ -4571,6 +4667,12 @@ void ScriptThread::AddObjective(int index, int status, str text, Vector location
 
 void ScriptThread::SetCurrentObjective(int iObjective, int iTeam)
 {
+    // Global selections write only the global location. Reset clears all three.
+    if (iObjective == -1) {
+        g_TOWObjectiveMan.ClearCurrentObjective(TEAM_NONE);
+    } else if (iTeam != TEAM_NONE) {
+        g_TOWObjectiveMan.ClearCurrentObjective(iTeam);
+    }
     gi.setConfigstring(CS_CURRENT_OBJECTIVE, va("%i", iObjective));
 
     if (iObjective == -1) {
@@ -4580,9 +4682,11 @@ void ScriptThread::SetCurrentObjective(int iObjective, int iTeam)
     } else {
         const char *s   = gi.getConfigstring(CS_OBJECTIVES + iObjective);
         const char *loc = Info_ValueForKey(s, "loc");
-        Vector      v;
+        Vector      v = vec_zero;
 
-        sscanf(loc, "%f %f %f", &v[0], &v[1], &v[2]);
+        if (sscanf(loc, "%f %f %f", &v[0], &v[1], &v[2]) != 3) {
+            v = vec_zero;
+        }
 
         //
         // Added in 2.0
@@ -4832,11 +4936,23 @@ void ScriptThread::SetTimer(Event *ev)
 
 void ScriptThread::EventRegisterCommand(Event *ev)
 {
+    str name = ev->GetString(1);
+    if (!G_IsScriptCommandNameAllowed(name.c_str())) {
+        ev->AddInteger(0);
+        throw ScriptException("Invalid or reserved command name '%s'", name.c_str());
+    }
+
     ScriptThreadLabel scriptLabel;
 
     scriptLabel.SetThread(ev->GetValue(2));
+    if (!scriptLabel.IsSet()) {
+        ev->AddInteger(0);
+        return;
+    }
 
-    m_scriptCmds.addKeyValue(ev->GetString(1)) = scriptLabel;
+    name.tolower();
+    m_scriptCmds.addKeyValue(name) = scriptLabel;
+    ev->AddInteger(1);
 }
 
 void ScriptThread::CreateHUD(Event *ev)
