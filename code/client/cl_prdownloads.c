@@ -53,6 +53,7 @@ GNU General Public License for more details.
 #include "../sys/sys_curl.h"
 
 #ifdef HAS_LIBCURL
+#include "cl_curl_options.h"
 
 /* -----------------------------------------------------------------------
  * Internal helpers
@@ -280,22 +281,12 @@ static qboolean CL_PR_MakeLocalPakName(const char *url, char *out, int outSize)
     return qtrue;
 }
 
-static void CL_PR_SetHttpOnly(CURL *curl)
+static qboolean CL_PR_ApplyEasyOpts(CURL *curl, long maxBytes)
 {
-#if defined(CURL_AT_LEAST_VERSION) && CURL_AT_LEAST_VERSION(7, 85, 0)
-    curlImport.qcurl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
-    curlImport.qcurl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
-#else
-    curlImport.qcurl_easy_setopt(curl, CURLOPT_PROTOCOLS,
-                                 (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
-    curlImport.qcurl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS,
-                                 (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
-#endif
-}
-
-static void CL_PR_ApplyEasyOpts(CURL *curl, long maxBytes)
-{
-    CL_PR_SetHttpOnly(curl);
+    if (CL_SetHttpProtocols(curl, curlImport.qcurl_easy_setopt) != CURLE_OK) {
+        Com_Printf("pr_downloads: could not configure HTTP protocols\n");
+        return qfalse;
+    }
     /* Do not let an environment proxy turn a public-looking URL into a
      * proxy-side request to an internal destination. */
     curlImport.qcurl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
@@ -303,6 +294,7 @@ static void CL_PR_ApplyEasyOpts(CURL *curl, long maxBytes)
                                  CL_PR_OpenPublicSocket);
     curlImport.qcurl_easy_setopt(curl, CURLOPT_USERAGENT, PR_USERAGENT);
     curlImport.qcurl_easy_setopt(curl, CURLOPT_MAXFILESIZE, maxBytes);
+    return qtrue;
 }
 
 static void CL_PR_GiveUp(const char *reason)
@@ -631,7 +623,10 @@ static qboolean CL_PR_StartNextDownload(void)
     curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_XFERINFODATA,     (void *)entry->localName);
     curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_FOLLOWLOCATION,   1L);
     curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_MAXREDIRS,        5L);
-    CL_PR_ApplyEasyOpts(s_prCurl, PR_MAX_DOWNLOAD_BYTES);
+    if (!CL_PR_ApplyEasyOpts(s_prCurl, PR_MAX_DOWNLOAD_BYTES)) {
+        CL_PR_CleanupActiveDownload();
+        return qfalse;
+    }
     curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_FAILONERROR,      1L);
     curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_LOW_SPEED_LIMIT,  PR_DOWNLOAD_LOW_SPEED_LIMIT);
     curlImport.qcurl_easy_setopt(s_prCurl, CURLOPT_LOW_SPEED_TIME,   PR_DOWNLOAD_LOW_SPEED_TIME);
@@ -676,7 +671,10 @@ static qboolean CL_PR_FetchText(const char *url, char *buffer, int bufferSize)
     curlImport.qcurl_easy_setopt(curl, CURLOPT_WRITEDATA,     &buf);
     curlImport.qcurl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curlImport.qcurl_easy_setopt(curl, CURLOPT_MAXREDIRS,     5L);
-    CL_PR_ApplyEasyOpts(curl, (long)buf.capacity);
+    if (!CL_PR_ApplyEasyOpts(curl, (long)buf.capacity)) {
+        curlImport.qcurl_easy_cleanup(curl);
+        return qfalse;
+    }
     curlImport.qcurl_easy_setopt(curl, CURLOPT_TIMEOUT,       30L);
     curlImport.qcurl_easy_setopt(curl, CURLOPT_FAILONERROR,   1L);
 
