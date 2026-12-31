@@ -1029,6 +1029,7 @@ public:
     qboolean canUse();
     qboolean canUse(Entity *entity, bool requiresLookAt);
     int      getUseableEntities(int *touch, int maxcount, bool requiresLookAt = true);
+    int      getUseableEntities(int *touch, int maxcount, const Vector& viewPos, const Vector& viewAngles, bool requiresLookAt);
 };
 
 inline void Player::Archive(Archiver& arc)

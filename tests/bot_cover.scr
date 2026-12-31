@@ -1,0 +1,164 @@
+main:
+    event_subscribe "player_spawned" prepare_enemy
+    level waittill spawn
+    wait 4
+    local.bot = getentity 2
+    local.enemy = getentity 3
+    if (!(isBot local.bot) || !(isBot local.enemy) || local.bot.dmteam == local.enemy.dmteam)
+        waitthread fail "expected two bots on opposing teams"
+
+    local.scenario = getcvar "bot_cover_test"
+    local.start = (0 848 48.125) - (128 0 0)
+    local.enemy hide
+    local.enemy freezecontrols 1
+    local.enemy nodamage
+    local.enemy takeall
+    local.enemy.origin = local.start + (400 0 0)
+    local.enemy.velocity = (0 0 0)
+
+    local.bot takeall
+    local.bot takepain 0
+    local.bot weapon "weapons/colt45.tik"
+    local.bot ammo "pistol" 28
+
+    // Cover blocks a shot at the lateral destination while leaving the start exposed.
+    local.wall = spawn script_model
+    local.wall.origin = local.start + (200 74 0)
+    local.wall setsize ((0 0 0) - (8 48 4)) (8 48 132)
+    local.wall solid
+    if (local.scenario == "blocked")
+    {
+        // Keep the firing lane open and block walking sideways to either side.
+        local.block = spawn script_model
+        local.block.origin = local.start + (0 45 0)
+        local.block setsize ((0 0 0) - (190 4 4)) (230 4 132)
+        local.block solid
+        local.block = spawn script_model
+        local.block.origin = local.start - (0 45 0)
+        local.block setsize ((0 0 0) - (190 4 4)) (230 4 132)
+        local.block solid
+    }
+
+    local.weapon = NULL
+    for (local.frame = 0; local.frame < 50 && local.weapon == NULL; local.frame++)
+    {
+        local.weapon = local.bot getactiveweap 0
+        waitframe
+    }
+    if (local.weapon == NULL || local.weapon.model != "models/weapons/colt45.tik")
+        waitthread fail "bot did not equip its test pistol"
+    local.weapon clip_fill
+
+    local.bot freezecontrols 1
+    local.bot.origin = local.start
+    local.bot.velocity = (0 0 0)
+    if (local.scenario == "reachable")
+        local.bot setspeed 0.5
+    else
+        local.bot setspeed 0
+    local.enemy show
+    for (local.frame = 0; local.frame < 3; local.frame++)
+    {
+        waitthread face_enemy local.bot
+        waitframe
+    }
+    if (!(waitthread clear_shot local.enemy local.start))
+        waitthread fail "the firing lane is blocked"
+    if (waitthread clear_shot local.enemy (local.start + (0 104 0)))
+        waitthread fail "the fixture does not block a shot at the cover destination"
+    if (local.scenario == "default" && (getcvar "g_bot_cover") != "0")
+        waitthread fail "g_bot_cover did not default to 0"
+
+    local.ammo = level.playerammo_pistol
+    local.health = local.bot.health
+    waitthread hit local.bot local.enemy
+    if (local.bot.health >= local.health)
+        waitthread fail "the controlled bullet hit did not reach the bot"
+
+    wait 0.15
+    local.bot freezecontrols 0
+    for (local.frame = 0; local.frame < 7; local.frame++)
+    {
+        local.shift = local.bot.origin - local.start
+        if (level.playerammo_pistol < local.ammo || local.shift[1] > 34)
+            waitthread fail "the bot reacted before its Novice delay elapsed"
+        waitthread face_enemy local.bot
+        wait 0.05
+    }
+    waitthread hit local.bot local.enemy
+
+    if (local.scenario == "reachable")
+    {
+        local.running = 0
+        for (local.frame = 0; local.frame < 44; local.frame++)
+        {
+            local.shift = local.bot.origin - local.start
+            if (local.shift[1] > 75 && !(waitthread clear_shot local.enemy local.bot.origin))
+                break
+            if (level.playerammo_pistol < local.ammo)
+                waitthread fail ("the bot fired before reaching cover, position " + local.bot.origin)
+            if (local.frame % 4 == 0)
+                waitthread hit local.bot local.enemy
+            if (!local.running && local.shift[1] > 24)
+            {
+                local.bot setspeed 1
+                local.running = 1
+            }
+            if (!local.running)
+                waitthread face_enemy local.bot
+            wait 0.05
+        }
+        if (local.frame == 44)
+            waitthread fail ("the bot did not reach cover, position " + local.bot.origin)
+
+        // Keep the obstruction in place while observing part of the brief hold.
+        wait 0.15
+        if ((waitthread clear_shot local.enemy local.bot.origin) || level.playerammo_pistol < local.ammo)
+            waitthread fail "the bot did not stay protected with fire withheld"
+        local.wall remove
+    }
+
+    local.shotFrames = 20
+    if (local.scenario == "reachable")
+        local.shotFrames = 36
+    for (local.frame = 0; local.frame < local.shotFrames && level.playerammo_pistol >= local.ammo; local.frame++)
+    {
+        if (local.scenario != "reachable")
+            waitthread face_enemy local.bot
+        wait 0.05
+    }
+    if (level.playerammo_pistol >= local.ammo)
+        waitthread fail ("the bot did not fire, position " + local.bot.origin)
+
+    println ("BOT_COVER_PASS " + local.scenario)
+    stuffcmd "quit"
+end
+
+hit local.bot local.enemy:
+    // Apply MOD_BULLET (18) with zero knockback to exercise the server damage path.
+    local.bot damage local.enemy 1 local.enemy local.bot.origin (0 0 0) (0 0 0) 0 0 18 -1
+end
+
+prepare_enemy local.player:
+    // Keep the opponent out of sight until the measured acquisition.
+    if (local.player.entnum == 3)
+        local.player hide
+end
+
+face_enemy local.bot:
+    local.bot.angles = (0 0 0)
+    local.bot.viewangles = (0 0 0)
+end
+
+clear_shot local.enemy local.point:
+    // Start and stop just outside the players' collision hulls.
+    local.from = local.enemy.origin + (0 0 82)
+    local.to = local.point + (0 0 82)
+    local.offset = (vector_normalize (local.to - local.from)) * 24
+    end (sighttrace (local.from + local.offset) (local.to - local.offset) 0)
+
+fail local.message:
+    println ("BOT_COVER_FAIL " + local.message)
+    stuffcmd "quit"
+    waitframe
+end

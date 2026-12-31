@@ -2,6 +2,20 @@
 
 ## Global settings
 
+### Optional bot behavior
+
+These server settings default to `0`. Set an option to `1` to enable it.
+
+| Setting | What changes |
+| --- | --- |
+| [`g_bot_crouch`](bot-crouch.md) | Bots duck under low obstacles and stand when there is room. |
+| [`g_bot_use_doors`](bot-doors.md) | Bots try to open reachable doors and ladder hatches that block their route. |
+| [`g_bot_cover`](bot-cover.md) | Bots can take cover after their current target hits them with gunfire. |
+| [`g_bot_objective_teamwork`](bot-teamwork.md) | With `g_bot_objectives 1`, one teammate handles each bomb while others guard or choose another site. |
+| [`g_bot_grenade_lead`](bot-grenade-lead.md) | Bots aim ahead of visible moving targets when throwing grenades. |
+| [`g_bot_recovery`](bot-recovery.md) | Bots try a short sidestep or retreat and recalculate a stalled route. |
+| [`g_bot_custom_maps`](bot-custom-maps.md) | With `g_navigation_legacy 1`, the server falls back to Recast on multiplayer maps with no legacy path nodes. Set this before loading the map. |
+
 ### `g_bot_initial_spawn_delay`
 
 - **Default**: 0

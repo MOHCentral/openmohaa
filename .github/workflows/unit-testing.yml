@@ -27,29 +27,19 @@ jobs:
       with:
         path: 'source'
 
-    - name: Settings
-      working-directory: ${{github.workspace}}
-      run: |
-        echo "CMAKE_GENERATOR=Ninja Multi-Config" >> $GITHUB_ENV
-        echo "CC=clang" >> $GITHUB_ENV
-        echo "CXX=clang++" >> $GITHUB_ENV
-        echo "CMAKE_PARAM=--log-level=VERBOSE \
-        -DCMAKE_INSTALL_PREFIX='${{github.workspace}}/install'" \
-        -DUSE_RENDERER_DLOPEN=OFF \
-        -DBUILD_RENDERER_GL2=OFF >> $GITHUB_ENV
-
     - name: Configure CMake
-      working-directory: ${{github.workspace}}
+      env:
+        CC: clang
+        CXX: clang++
       run: |
-        cmake -B ./build ${{ env.CMAKE_PARAM }} ./source
+        cmake --log-level=VERBOSE -S source -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+          -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/install" \
+          -DBUILD_TESTING=ON \
+          -DUSE_RENDERER_DLOPEN=OFF \
+          -DBUILD_RENDERER_GL2=OFF
 
     - name: Build
-      working-directory: ${{github.workspace}}
-      run: |
-        cmake --build ${{github.workspace}}/build --config Debug --parallel
+      run: cmake --build build --parallel
 
     - name: Test
-      working-directory: ${{github.workspace}}
-      run: |
-        cd "${{github.workspace}}/build"
-        ctest -C Debug --output-on-failure
+      run: ctest --test-dir build --output-on-failure --no-tests=error
