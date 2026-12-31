@@ -2773,17 +2773,24 @@ static char* Field_FindFirstSeparator(char* s)
 Field_Complete
 ===============
 */
-static qboolean Field_Complete(void)
+static qboolean Field_Complete(qboolean filename)
 {
-    int completionOffset;
+    size_t completionOffset;
 
     if (matchCount == 0)
         return qtrue;
 
     completionOffset = strlen(completionField->buffer) - strlen(completionString);
 
-    Q_strncpyz(&completionField->buffer[completionOffset], shortestMatch,
-        sizeof(completionField->buffer) - completionOffset);
+    // Keep an ambiguous filename open so a second Tab can finish the same argument.
+    const qboolean quoted = filename && completionOffset && completionField->buffer[completionOffset - 1] == '"';
+    const char *prefix = filename && !quoted && strchr(shortestMatch, ' ') ? "\"" : "";
+    const char *suffix = matchCount == 1 && (quoted || *prefix) ? "\"" : "";
+    const size_t available = sizeof(completionField->buffer) - completionOffset;
+    if (strlen(prefix) + strlen(shortestMatch) + strlen(suffix) + (matchCount == 1) >= available) {
+        return qtrue;
+    }
+    Com_sprintf(completionField->buffer + completionOffset, available, "%s%s%s", prefix, shortestMatch, suffix);
 
     completionField->cursor = strlen(completionField->buffer);
 
@@ -2812,7 +2819,7 @@ void Field_CompleteKeyname(void)
 
     Key_KeynameCompletion(FindMatches);
 
-    if (!Field_Complete())
+    if (!Field_Complete(qfalse))
         Key_KeynameCompletion(PrintMatches);
 }
 #endif
@@ -2823,15 +2830,15 @@ Field_CompleteFilename
 ===============
 */
 void Field_CompleteFilename(const char* dir,
-    const char* ext, qboolean stripExt, qboolean allowNonPureFilesOnDisk)
+    const char* ext, const char* filter, qboolean stripExt, qboolean allowNonPureFilesOnDisk)
 {
     matchCount = 0;
     shortestMatch[0] = 0;
 
-    FS_FilenameCompletion(dir, ext, stripExt, FindMatches, allowNonPureFilesOnDisk);
+    FS_FilenameCompletion(dir, ext, filter, stripExt, FindMatches, allowNonPureFilesOnDisk);
 
-    if (!Field_Complete())
-        FS_FilenameCompletion(dir, ext, stripExt, PrintMatches, allowNonPureFilesOnDisk);
+    if (!Field_Complete(qtrue))
+        FS_FilenameCompletion(dir, ext, filter, stripExt, PrintMatches, allowNonPureFilesOnDisk);
 }
 
 /*
@@ -2847,11 +2854,20 @@ void Field_CompleteCommand(char* cmd,
     // Skip leading whitespace and quotes
     cmd = Com_SkipCharset(cmd, " \"");
 
-    Cmd_TokenizeStringIgnoreQuotes(cmd);
+    if (!*cmd) {
+        return;
+    }
+
+    const char *quote = strchr(cmd, '"');
+    const qboolean openQuote = quote && !strchr(quote + 1, '"');
+    if (openQuote)
+        Cmd_TokenizeString(cmd);
+    else
+        Cmd_TokenizeStringIgnoreQuotes(cmd);
     completionArgument = Cmd_Argc();
 
     // If there is trailing whitespace on the cmd
-    if (*(cmd + strlen(cmd) - 1) == ' ')
+    if (!openQuote && cmd[strlen(cmd) - 1] == ' ')
     {
         completionString = "";
         completionArgument++;
@@ -2916,7 +2932,7 @@ void Field_CompleteCommand(char* cmd,
         if (doCvars)
             Cvar_CommandCompletion(FindMatches);
 
-        if (!Field_Complete())
+        if (!Field_Complete(qfalse))
         {
             // run through again, printing matches
             if (doCommands)

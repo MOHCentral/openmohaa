@@ -682,6 +682,23 @@ static void CL_WalkDemoExt(char *arg, char *name, int *demofile)
 }
 
 /*
+==================
+CL_CompleteDemoName
+==================
+*/
+static void CL_CompleteDemoName( const char *args, int argNum )
+{
+	if( argNum == 2 )
+	{
+		char demoFilter[ 16 ];
+
+		// Only suggest demos that this game edition can play.
+		Com_sprintf( demoFilter, sizeof(demoFilter), "*.%s%d", DEMOEXT, com_protocol->integer );
+		Field_CompleteFilename( "demos", demoFilter + 1, demoFilter, qfalse, qtrue );
+	}
+}
+
+/*
 ====================
 CL_PlayDemo_f
 
@@ -709,9 +726,11 @@ void CL_PlayDemo_f( void ) {
 	// open the demo file
 	arg = Cmd_Argv(1);
 
-	// check for an extension .dm_?? (?? is protocol)
-	ext_test = arg + strlen(arg) - 6;
-	if ((strlen(arg) > 6) && (ext_test[0] == '.') && ((ext_test[1] == 'd') || (ext_test[1] == 'D')) && ((ext_test[2] == 'm') || (ext_test[2] == 'M')) && (ext_test[3] == '_'))
+	// AA uses one digit for the protocol, while the expansions use two.
+	ext_test = strrchr(arg, '.');
+	if (ext_test && !Q_stricmpn(ext_test, "." DEMOEXT, 4)
+		&& (strlen(ext_test) == 5 || strlen(ext_test) == 6)
+		&& strspn(ext_test + 4, "0123456789") == strlen(ext_test + 4))
 	{
 		protocol = atoi(ext_test+4);
 		i=0;
@@ -727,8 +746,7 @@ void CL_PlayDemo_f( void ) {
 			FS_FOpenFileRead( name, &clc.demofile, qtrue, qtrue );
 		} else {
 			Com_Printf("Protocol %d not supported for demos\n", protocol);
-			Q_strncpyz(retry, arg, sizeof(retry));
-			retry[strlen(retry)-6] = 0;
+			Q_strncpyz(retry, arg, Q_min((size_t)(ext_test - arg) + 1, sizeof(retry)));
 			CL_WalkDemoExt( retry, name, &clc.demofile );
 		}
 	} else {
@@ -3850,6 +3868,7 @@ void CL_Init( void ) {
 	Cmd_AddCommand ("disconnect", CL_Disconnect_f);
 	Cmd_AddCommand ("record", CL_Record_f);
 	Cmd_AddCommand ("demo", CL_PlayDemo_f);
+	Cmd_SetCommandCompletionFunc( "demo", CL_CompleteDemoName );
 	Cmd_AddCommand ("cinematic", CL_PlayCinematic_f);
 	Cmd_AddCommand ("stoprecord", CL_StopRecord_f);
 	Cmd_AddCommand ("connect", CL_Connect_f);
