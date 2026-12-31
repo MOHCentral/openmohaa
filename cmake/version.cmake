@@ -8,6 +8,14 @@ execute_process(
 if ("${GIT_IS_INSIDE_WORK}" STREQUAL "true")
 	message(VERBOSE "Git was successfully detected in the source directory. Relevant Git information will be included in the game version.")
 
+	# A local checkout of a stable release should match its published binaries.
+	execute_process(
+		COMMAND git tag --points-at HEAD --list "v${PROJECT_VERSION}"
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+		OUTPUT_VARIABLE GIT_RELEASE_TAG
+		OUTPUT_STRIP_TRAILING_WHITESPACE
+	)
+
 	# Current branch
 	execute_process(
 		COMMAND git branch --show-current
@@ -52,7 +60,10 @@ if(NOT GIT_REVISION_BUILD_NUMBER)
 	set(GIT_REVISION_BUILD_NUMBER 0)
 endif()
 
-if(NOT PRODUCT_VERSION_STAGE)
+if("$ENV{GITHUB_REF}" STREQUAL "refs/tags/v${PROJECT_VERSION}"
+	OR ("$ENV{GITHUB_REF}" STREQUAL "" AND GIT_RELEASE_TAG STREQUAL "v${PROJECT_VERSION}"))
+	set(PRODUCT_VERSION_STAGE "")
+elseif(NOT PRODUCT_VERSION_STAGE)
 	set(PRODUCT_VERSION_STAGE "unstable")
 endif()
 
