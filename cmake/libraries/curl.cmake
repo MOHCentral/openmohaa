@@ -2,7 +2,7 @@ if(NOT USE_HTTP)
     return()
 endif()
 
-set(INTERNAL_CURL_DIR ${SOURCE_DIR}/thirdparty/curl-8.15.0/include)
+set(INTERNAL_CURL_DIR ${SOURCE_DIR}/thirdparty/curl-${CURL_VERSION}/include)
 
 find_package(CURL QUIET)
 
