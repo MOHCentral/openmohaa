@@ -111,7 +111,26 @@ static void TestScope(void) {
 	CHECK(!SV_AAPureClientNeedsCheck(&candidate));
 }
 
+static void TestLostRestartGameState(void) {
+	SetUp();
+	sv.restartedServerId = 32;
+	CHECK(!SV_ShouldResendGameState(&candidate, 32));
+	candidate.messageAcknowledge++;
+	CHECK(SV_ShouldResendGameState(&candidate, 32));
+	candidate.pureAuthentic = 1;
+	CHECK(!SV_ShouldResendGameState(&candidate, 32));
+	CHECK(SV_ShouldResendGameState(&candidate, 31));
+	candidate.pureAuthentic = 0;
+	pure.integer = 0;
+	CHECK(!SV_ShouldResendGameState(&candidate, 32));
+	candidate.state = CS_CONNECTED;
+	CHECK(SV_ShouldResendGameState(&candidate, 32));
+	candidate.state = CS_ACTIVE;
+	CHECK(!SV_ShouldResendGameState(&candidate, 31));
+}
+
 int main(void) {
+	TestLostRestartGameState();
 	TestMissingChecksums();
 	TestDownloadAndNewGamestate();
 	TestScope();

@@ -2133,14 +2133,7 @@ void SV_ExecuteClientMessage( client_t *cl, msg_t *msg ) {
 	// but we still need to read the next message to move to next download or send gamestate
 	// I don't like this hack though, it must have been working fine at some point, suspecting the fix is somewhere else
 	if ( serverId != sv.serverId && !*cl->downloadName && !strstr(cl->lastClientCommandString, "nextdl") ) {
-		// Ignore pre-restart movement. CS_CONNECTED clients are waiting
-		// for a gamestate and must be able to request it.
-		if ( cl->state != CS_CONNECTED && serverId >= sv.restartedServerId && serverId < sv.serverId ) {
-			return;
-		}
-		// if we can tell that the client has dropped the last
-		// gamestate we sent them, resend it
-		if ( cl->state != CS_ACTIVE && cl->messageAcknowledge > cl->gamestateMessageNum ) {
+		if ( SV_ShouldResendGameState( cl, serverId ) ) {
 			Com_DPrintf( "%s : dropped gamestate, resending\n", cl->name );
 			SV_SendClientGameState( cl );
 		}
