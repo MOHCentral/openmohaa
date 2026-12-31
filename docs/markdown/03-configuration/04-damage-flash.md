@@ -8,7 +8,6 @@ the OpenMoHAA client profile and sent as a per-player preference to the server.
 
 The game module applies the setting in single-player and on servers that
 support it. Older servers continue to send their usual flash. Damage, health,
-view movement and cinematic fades stay unchanged. Water and lava retain
-their own color when the flash is reduced. Existing clients that
-do not send the setting retain the usual flash. The player-state network format
-is unchanged.
+view movement and cinematic fades stay unchanged. The game keeps its usual
+water and lava effects. Existing clients retain the usual flash without sending
+the setting. The player-state network format is unchanged.

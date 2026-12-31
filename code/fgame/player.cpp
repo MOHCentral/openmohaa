@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "g_local.h"
 #include "bg_local.h"
 #include "g_spawn.h"
+#include "g_bot.h"
 #include "g_phys.h"
 #include "entity.h"
 #include "consoleevent.h"
@@ -677,7 +678,8 @@ Event EV_Player_WaitForPlayerState
     "part state",
     "Waits until the player's torso or legs enters the exact named state. "
     "The part must be torso or legs; an already active state returns immediately.",
-    EV_NORMAL
+    EV_NORMAL,
+    Event::RegistrationOrder::Append
 );
 Event EV_Player_LogStats
 (
@@ -889,15 +891,7 @@ Event EV_Player_RefreshArenaUI
     "Refresh the arena UI",
     EV_NORMAL
 );
-Event EV_Player_AllowedMaps
-(
-    "allowedmaps",
-    EV_CONSOLE,
-    "I",
-    "page",
-    "List maps allowed for text votes",
-    EV_NORMAL
-);
+extern Event EV_Player_AllowedMaps;
 Event EV_Player_CallVote
 (
     "callvote",
@@ -1153,24 +1147,8 @@ Event EV_Player_StuffText
     "Stuffs text to the player's console",
     EV_NORMAL
 );
-Event EV_Player_Keypress
-(
-    "keyp",
-    EV_CONSOLE,
-    "S",
-    "key",
-    "Send a key ID to subscribed scripts.",
-    EV_NORMAL
-);
-Event EV_Player_ServerCommand
-(
-    "scmd",
-    EV_CONSOLE,
-    "sS",
-    "command arguments",
-    "Send a command and its arguments to subscribed scripts.",
-    EV_NORMAL
-);
+extern Event EV_Player_Keypress;
+extern Event EV_Player_ServerCommand;
 Event EV_Player_DMMessage
 (
     "dmmessage",
@@ -4831,6 +4809,7 @@ void Player::Think(void)
         // Added in 2.0: Invulnerability and team spawn
         TickInvulnerable();
         TickTeamSpawn();
+        RetrySpawnpoint();
 
         if (deadflag == DEAD_DEAD && level.time > respawn_time) {
             if (dmManager.AllowRespawn() && AllowTeamRespawn()) {
@@ -5210,6 +5189,8 @@ void Player::ResetState(Event *ev)
 {
     movecontrol = MOVECONTROL_LEGS;
     LoadStateTable();
+    // Reset installs both states directly, outside EvaluateState.
+    NotifyStateWaiters(true, true);
 }
 
 void Player::StartPush(void)
@@ -5493,6 +5474,8 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
     // When the state changes, we reevaluate the state so that if the
     // conditions aren't met in the new state, we don't play one frame of
     // the animation for that state before going to the next state.
+    // A torso transition can replace the legs state before its own evaluation.
+    startstate_Legs  = currentState_Legs;
     startstate_Torso = laststate_Torso = currentState_Torso;
     count                              = 0;
     do {
@@ -5634,7 +5617,7 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
     // When the state changes, we reevaluate the state so that if the
     // conditions aren't met in the new state, we don't play one frame of
     // the animation for that state before going to the next state.
-    startstate_Legs = laststate_Legs = currentState_Legs;
+    laststate_Legs = currentState_Legs;
     if (movecontrol == MOVECONTROL_LEGS) {
         count = 0;
         do {
@@ -5758,26 +5741,49 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
     // This is so we don't remember pain when we change to a state that has a PAIN condition
     pain = 0;
 
-    // Resume only threads waiting for a state that is actually active at the
-    // end of evaluation. Keep notifications after state and animation updates.
-    str torsoWait;
-    str legsWait;
-    if (startstate_Torso != currentState_Torso && currentState_Torso) {
-        torsoWait = PlayerStateWaitName("torso", currentState_Torso->getName());
-    }
-    if (startstate_Legs != currentState_Legs && currentState_Legs) {
-        legsWait = PlayerStateWaitName("legs", currentState_Legs->getName());
-    }
-    if (!torsoWait.length() && !legsWait.length()) {
+    NotifyStateWaiters(startstate_Torso != currentState_Torso, startstate_Legs != currentState_Legs);
+}
+
+void Player::NotifyStateWaiters(bool torsoChanged, bool legsChanged)
+{
+    if (!m_NotifyList || (!torsoChanged && !legsChanged)) {
         return;
     }
 
-    SafePtr<Player> self = this;
-    if (torsoWait.length()) {
-        Unregister(torsoWait);
+    // Detach both sets before resuming scripts. A torso callback can change the
+    // legs state and register a new wait that must not see the earlier transition.
+    ConList              waiters;
+    Container<const_str> names;
+    auto collect = [&](const char *part, State *state) {
+        const_str name = Director.AddString(PlayerStateWaitName(part, state->getName()));
+        ConList  *list = m_NotifyList->findKeyValue(name);
+        if (list) {
+            UnregisterTargets(name, *list, waiters, names);
+            m_NotifyList->remove(name);
+        }
+    };
+
+    // As in Listener::UnregisterAll, the list is resumed in reverse order.
+    if (legsChanged && currentState_Legs) {
+        collect("legs", currentState_Legs);
     }
-    if (self && legsWait.length()) {
-        self->Unregister(legsWait);
+    if (torsoChanged && currentState_Torso) {
+        collect("torso", currentState_Torso);
+    }
+    if (m_NotifyList->isEmpty()) {
+        delete m_NotifyList;
+        m_NotifyList = NULL;
+        if (!DisableListenerNotify) {
+            StoppedNotify();
+        }
+    }
+
+    SafePtr<Player> self = this;
+    for (int i = waiters.NumObjects(); i > 0; --i) {
+        Listener *thread = waiters.ObjectAt(i);
+        if (thread && !DisableListenerNotify) {
+            thread->StoppedWaitFor(names.ObjectAt(i), !self);
+        }
     }
 }
 
@@ -6374,6 +6380,7 @@ void Player::CalcBlend(void)
 {
     int    contents;
     Vector vieworg;
+
     client->ps.stats[STAT_ADDFADE] = 0;
     blend[0] = blend[1] = blend[2] = blend[3] = 0;
 
@@ -6391,16 +6398,19 @@ void Player::CalcBlend(void)
         AddBlend(level.water_color[0], level.water_color[1], level.water_color[2], level.water_alpha);
     }
 
-    const float environmentAlpha = blend[3];
-    float damageFlashScale = 1.0f;
+    // add for damage
     if (damage_alpha > 0) {
-        damageFlashScale = PlayerDamageFlashScale(Info_ValueForKey(client->pers.userinfo, "cl_damageflash"));
-        AddBlend(damage_blend[0], damage_blend[1], damage_blend[2], damage_alpha * damageFlashScale);
+        AddBlend(damage_blend[0], damage_blend[1], damage_blend[2], damage_alpha);
 
+        // drop the damage value
         damage_alpha -= 0.06f;
         if (damage_alpha < 0) {
             damage_alpha = 0;
         }
+        client->ps.blend[0] = blend[0];
+        client->ps.blend[1] = blend[1];
+        client->ps.blend[2] = blend[2];
+        client->ps.blend[3] = blend[3];
     }
 
     // Do the cinematic fading
@@ -6410,12 +6420,11 @@ void Player::CalcBlend(void)
 
     // Return if we are completely faded in
     if ((level.m_fade_time <= 0) && (level.m_fade_type == fadein)) {
-        // The legacy path displays the post-decay damage alpha here. Preserve
-        // that timing while retaining water and lava underneath the flash.
-        client->ps.blend[0] = blend[0];
-        client->ps.blend[1] = blend[1];
-        client->ps.blend[2] = blend[2];
-        client->ps.blend[3] = PlayerDamageFlashAlpha(environmentAlpha, damage_alpha, damageFlashScale);
+        // Scale only the post-decay flash. Preserve the stock blend and fade transitions.
+        client->ps.blend[3] = damage_alpha;
+        if (damage_alpha > 0) {
+            client->ps.blend[3] *= PlayerDamageFlashScale(Info_ValueForKey(client->pers.userinfo, "cl_damageflash"));
+        }
         return;
     }
 
@@ -9465,6 +9474,7 @@ void Player::EquipWeapons_ver8()
 
 void Player::Spectator(void)
 {
+    m_fSpawnpointRetryTime = 0.0f;
     if (!IsSpectator()) {
         respawn_time = level.time + 1.0f;
     }
@@ -9804,12 +9814,26 @@ void Player::Auto_Join_DM_Team(Event *ev)
 
     Event event(EV_Player_JoinDMTeam, 1);
 
-    if (dmManager.GetAutoJoinTeam() == TEAM_AXIS) {
-        event.AddString("axis");
-    } else {
-        event.AddString("allies");
+    // Check the roster when the delayed join runs. Several bots can queue
+    // their join on the same frame, before any of them has a team.
+    teamtype_t team = TEAM_NONE;
+    if (g_gametype->integer >= GT_TEAM && G_IsBot(edict)) {
+        const auto preference = G_GetBotTeamPreference(edict);
+        if (preference != bot_preferences::PREFER_AUTO) {
+            const teamtype_t preferred = preference == bot_preferences::PREFER_ALLIES ? TEAM_ALLIES : TEAM_AXIS;
+            DM_Team *target = dmManager.GetTeam(preferred);
+            DM_Team *other  = dmManager.GetTeam(preferred == TEAM_ALLIES ? TEAM_AXIS : TEAM_ALLIES);
+            if (target->m_players.NumObjects() < target->m_maxplayers
+                && (!g_teambalance->integer || target->m_players.NumObjects() <= other->m_players.NumObjects())
+                && CheckCanSwitchTeam(preferred)) {
+                team = preferred;
+            }
+        }
     }
-
+    if (team == TEAM_NONE) {
+        team = dmManager.GetAutoJoinTeam();
+    }
+    event.AddString(team == TEAM_AXIS ? "axis" : "allies");
     ProcessEvent(event);
 }
 
@@ -9840,7 +9864,8 @@ void Player::SetTeam(teamtype_t team)
 
 void Player::SetDM_Team(DM_Team *team)
 {
-    current_team = team;
+    m_fSpawnpointRetryTime = 0.0f;
+    current_team           = team;
 
     // clear the player's team
     edict->s.eFlags &= ~EF_ANY_TEAM;
@@ -11701,10 +11726,44 @@ void Player::BeginTempSpectator(void)
     Spectator();
 }
 
+void Player::WaitForSpawnpoint(void)
+{
+    BeginTempSpectator();
+    // Only resume a failed TDM spawn. Round and late-join rules stay in control elsewhere.
+    if (g_gametype->integer == GT_TEAM) {
+        m_fSpawnpointRetryTime = level.time + 0.5f;
+    }
+}
+
+void Player::RetrySpawnpoint()
+{
+    if (!m_fSpawnpointRetryTime || level.time < m_fSpawnpointRetryTime) {
+        return;
+    }
+
+    m_fSpawnpointRetryTime = level.time + 0.5f;
+    if (!m_bTempSpectator || IsDead() || !current_team || !IsPrimaryWeaponValid() || level.intermissiontime
+        || m_fSpawnTimeLeft || !dmManager.AllowRespawn() || !AllowTeamRespawn() || EventPending(EV_Player_Respawn)) {
+        return;
+    }
+
+    // Avoid re-running Init and notifying scripts while all starts are disabled.
+    dmManager.RefreshSpawnpoints();
+    const auto& starts = current_team->m_spawnpoints;
+    for (int i = 1; i <= starts.NumObjects(); i++) {
+        if (!starts.ObjectAt(i)->m_bForbidSpawns) {
+            EndSpectator();
+            PostEvent(EV_Player_Respawn, 0);
+            return;
+        }
+    }
+}
+
 void Player::EndSpectator(void)
 {
-    m_bSpectator     = false;
-    m_bTempSpectator = false;
+    m_fSpawnpointRetryTime = 0.0f;
+    m_bSpectator           = false;
+    m_bTempSpectator       = false;
 
     client->ps.pm_flags &= ~(PMF_SPECTATING | PMF_SPECTATE_FOLLOW);
 }
@@ -12545,6 +12604,11 @@ qboolean Player::canUse(Entity *entity, bool requiresLookAt)
 
 int Player::getUseableEntities(int *touch, int maxcount, bool requiresLookAt)
 {
+    return getUseableEntities(touch, maxcount, m_vViewPos, m_vViewAng, requiresLookAt);
+}
+
+int Player::getUseableEntities(int *touch, int maxcount, const Vector& viewPos, const Vector& viewAngles, bool requiresLookAt)
+{
     Vector  end;
     Vector  start;
     trace_t trace;
@@ -12565,9 +12629,9 @@ int Player::getUseableEntities(int *touch, int maxcount, bool requiresLookAt)
         return 0;
     }
 
-    AngleVectors(m_vViewAng, offset, NULL, NULL);
+    AngleVectors(viewAngles, offset, NULL, NULL);
 
-    start = m_vViewPos;
+    start = viewPos;
 
     if (requiresLookAt) {
         min = Vector(-4.f, -4.f, -4.f);
@@ -12576,7 +12640,7 @@ int Player::getUseableEntities(int *touch, int maxcount, bool requiresLookAt)
         end[0] = start[0] + (offset[0] * 64.f);
         end[1] = start[1] + (offset[1] * 64.f);
 
-        if (m_vViewAng[0] > 0) {
+        if (viewAngles[0] > 0) {
             end[2] = start[2] + (offset[2] * 88.f);
         } else {
             end[2] = start[2] + (offset[2] * 40.f);

@@ -28,11 +28,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "playerbot.h"
 #include "consoleevent.h"
 #include "debuglines.h"
+#include "doors.h"
 #include "scriptexception.h"
 #include "vehicleturret.h"
 #include "weaputils.h"
 #include "windows.h"
 #include "g_bot.h"
+
+#include <cmath>
 
 // We assume that we have limited access to the server-side
 // and that most logic come from the playerstate_s structure
@@ -130,6 +133,10 @@ void BotController::UpdateBotStates(void)
         return;
     }
 
+    if (m_botCmd.upmove < 0 && (controlledEnt->IsDead() || controlledEnt->IsSpectator())) {
+        m_botCmd.upmove = 0;
+    }
+
     if (!controlledEnt->client->pers.dm_primary[0]) {
         ChoosePrimaryWeapon();
     }
@@ -144,19 +151,6 @@ void BotController::UpdateBotStates(void)
         if (controlledEnt->EventPending(EV_Player_AutoJoinDMTeam)
             || controlledEnt->EventPending(EV_Player_JoinDMTeam)) {
             return;
-        }
-
-        const bot_preferences::TeamPreference preference = G_GetBotTeamPreference(controlledEnt->edict);
-        if (g_gametype->integer >= GT_TEAM && preference != bot_preferences::PREFER_AUTO) {
-            const teamtype_t team = preference == bot_preferences::PREFER_ALLIES ? TEAM_ALLIES : TEAM_AXIS;
-            DM_Team *targetTeam = dmManager.GetTeam(team);
-            if (targetTeam->m_players.NumObjects() < targetTeam->m_maxplayers
-                && controlledEnt->CheckCanSwitchTeam(team)) {
-                Event *join = new Event(EV_Player_JoinDMTeam);
-                join->AddString(team == TEAM_ALLIES ? "allies" : "axis");
-                controlledEnt->PostEvent(join, time);
-                return;
-            }
         }
 
         controlledEnt->PostEvent(EV_Player_AutoJoinDMTeam, time);
@@ -192,33 +186,49 @@ void BotController::UpdateBotStates(void)
 
 void BotController::CheckUse(void)
 {
-    Vector  dir;
-    Vector  start;
-    Vector  end;
-    trace_t trace;
+    static cvar_t *useDoors = gi.Cvar_Get("g_bot_use_doors", "0", 0);
+    const bool     onLadder = controlledEnt->GetLadder() != nullptr;
 
-    if (controlledEnt->GetLadder()) {
+    if (useDoors->integer) {
+        // A brief loss of sight doesn't reset the retry budget. Walking away does.
+        if (doorUse.master && (controlledEnt->origin - doorUse.approachOrigin).lengthSquared() > Square(128)) {
+            doorUse = {};
+        }
+
+        Entity *blocker = onLadder ? movement.GetLadderClimbBlocker() : GetPathBlocker();
+        if (blocker && blocker->IsSubclassOfDoor()) {
+            TryUseDoor(static_cast<Door&>(*blocker));
+            return;
+        }
+
+        if (onLadder) {
+            m_botCmd.buttons &= ~BUTTON_USE;
+        }
+    } else if (doorUse.master) {
+        doorUse = {};
+    }
+
+    if (onLadder) {
         return;
     }
 
+    Vector dir;
     controlledEnt->angles.AngleVectorsLeft(&dir);
 
-    start = controlledEnt->origin + Vector(0, 0, controlledEnt->viewheight);
-    end   = controlledEnt->origin + Vector(0, 0, controlledEnt->viewheight) + dir * 64;
-
-    trace = G_Trace(
+    const Vector  start = controlledEnt->origin + Vector(0, 0, controlledEnt->viewheight);
+    const Vector  end   = start + dir * 64;
+    const trace_t trace = G_Trace(
         start, vec_zero, vec_zero, end, controlledEnt, MASK_USABLE | MASK_LADDER, false, "BotController::CheckUse"
     );
 
-    if (!trace.ent || trace.ent->entity == world) {
+    if (!trace.ent || !trace.ent->entity || trace.ent->entity == world) {
         m_botCmd.buttons &= ~BUTTON_USE;
         return;
     }
 
     if (trace.ent->entity->IsSubclassOfDoor()) {
         Door *door = static_cast<Door *>(trace.ent->entity);
-        if (door->isOpen()) {
-            // Don't use an open door
+        if (useDoors->integer || door->isOpen()) {
             m_botCmd.buttons &= ~BUTTON_USE;
             return;
         }
@@ -227,27 +237,76 @@ void BotController::CheckUse(void)
         return;
     }
 
-    //
-    // Toggle the use button
-    //
     m_botCmd.buttons ^= BUTTON_USE;
+}
 
-#if 0
-    Vector  forward;
-    Vector  start, end;
+Entity *BotController::GetPathBlocker()
+{
+    if (!movement.IsMoving() || !(m_botCmd.forwardmove || m_botCmd.rightmove)) {
+        return nullptr;
+    }
 
-    AngleVectors(controlledEnt->GetViewAngles(), forward, NULL, NULL);
+    Vector dir           = movement.GetCurrentGoal() - controlledEnt->origin;
+    dir.z                = 0;
+    const float distance = dir.normalize();
+    if (distance == 0) {
+        return nullptr;
+    }
 
-    start = (controlledEnt->m_vViewPos - forward * 12.0f);
-    end   = (controlledEnt->m_vViewPos + forward * 128.0f);
+    const Vector  start = controlledEnt->origin + Vector(0, 0, STEPSIZE);
+    const Vector  end   = start + dir * Q_min(distance, 64.0f);
+    const Vector  maxs  = controlledEnt->maxs - Vector(0, 0, STEPSIZE);
+    const trace_t trace = G_Trace(
+        start, controlledEnt->mins, maxs, end, controlledEnt, MASK_PLAYERSOLID, true, "BotController::GetPathBlocker"
+    );
+    return trace.fraction < 1.0f && trace.ent ? trace.ent->entity : nullptr;
+}
 
-    trace = G_Trace(start, vec_zero, vec_zero, end, controlledEnt, MASK_LADDER, qfalse, "checkladder");
-    if (trace.ent->entity && trace.ent->entity->isSubclassOf(FuncLadder)) {
+void BotController::TryUseDoor(Door& door)
+{
+    const bool wasPressed = (m_botCmd.buttons & BUTTON_USE) != 0;
+    m_botCmd.buttons &= ~BUTTON_USE;
+
+    Door *master = door.GetClosedUseMaster();
+    if (wasPressed || !master || controlledEnt->CurrentCamera() || controlledEnt->GetTurret()
+        || controlledEnt->GetVehicle() || (controlledEnt->edict->r.svFlags & SVF_NOCLIENT)
+        || (g_protocol >= protocol_e::PROTOCOL_MOHTA_MIN
+            && (m_botCmd.buttons & (BUTTON_ATTACKLEFT | BUTTON_ATTACKRIGHT)))) {
         return;
     }
 
-    m_botCmd.buttons ^= BUTTON_USE;
-#endif
+    constexpr int maxPresses    = 3;
+    constexpr int pressInterval = 500;
+    const bool    sameDoor      = doorUse.master == master;
+    if (level.inttime < doorUse.nextPress || (sameDoor && doorUse.presses >= maxPresses)) {
+        return;
+    }
+
+    // ClientThink reads the pending eye info before dispatching Use.
+    const Vector viewPos    = controlledEnt->origin + Vector(m_botEyes.ofs[0], m_botEyes.ofs[1], m_botEyes.ofs[2]);
+    const Vector viewAngles = Vector(m_botEyes.angles[0], m_botEyes.angles[1], 0);
+    int          touch[MAX_GENTITIES];
+    const int    count     = controlledEnt->getUseableEntities(touch, MAX_GENTITIES, viewPos, viewAngles, true);
+    bool         reachable = false;
+    for (int i = 0; i < count; ++i) {
+        const gentity_t& hit = g_entities[touch[i]];
+        if (hit.inuse && hit.entity && hit.entity->IsSubclassOfDoor()) {
+            // Use can reach multiple entities. Only press for the blocking door's group.
+            if (static_cast<Door *>(hit.entity)->GetClosedUseMaster() != master) {
+                return;
+            }
+            reachable = true;
+        }
+    }
+
+    if (reachable) {
+        if (!sameDoor) {
+            doorUse = {master, controlledEnt->origin};
+        }
+        m_botCmd.buttons |= BUTTON_USE;
+        doorUse.nextPress = level.inttime + pressInterval;
+        ++doorUse.presses;
+    }
 }
 
 bool BotController::CheckWindows(void)
@@ -271,6 +330,11 @@ bool BotController::CheckWindows(void)
     return false;
 }
 
+static bool IsIdleWeaponAnim(int anim)
+{
+    return anim == VM_ANIM_IDLE || (anim >= VM_ANIM_IDLE_0 && anim <= VM_ANIM_IDLE_2);
+}
+
 void BotController::CheckValidWeapon()
 {
     Weapon *weapon = controlledEnt->GetActiveWeapon(WEAPON_MAIN);
@@ -280,6 +344,15 @@ void BotController::CheckValidWeapon()
     } else if (!weapon->HasAmmo(FIRE_PRIMARY) && !controlledEnt->GetNewActiveWeapon()) {
         // In case the current weapon has no ammo, use the best available weapon
         UseWeaponWithAmmo();
+    } else if ((weapon->GetWeaponClass() & WEAPON_CLASS_GRENADE)
+               && !controlledEnt->GetNewActiveWeapon() && !controlledEnt->GetWeaponChargeStartTime()
+               && !(m_botCmd.buttons & (BUTTON_ATTACKLEFT | BUTTON_ATTACKRIGHT))
+               && IsIdleWeaponAnim(controlledEnt->client->ps.iViewModelAnim)) {
+        // Prefer a newly acquired firearm without interrupting an active throw.
+        Weapon *best = FindWeaponWithAmmo();
+        if (best && !(best->GetWeaponClass() & WEAPON_CLASS_GRENADE)) {
+            controlledEnt->useWeapon(best, WEAPON_MAIN);
+        }
     }
 }
 
@@ -1078,8 +1151,57 @@ void BotController::State_Attack(void)
     }
 }
 
+Vector BotController::LeadGrenadeAim(Sentient& enemy, float remainingChargeTime)
+{
+    const Vector aimPoint     = enemy.centroid;
+    const Vector displacement = enemy.origin - grenadeLeadSample.origin;
+    const int    elapsed      = level.inttime - grenadeLeadSample.time;
+    const bool   consecutive  = grenadeLeadSample.enemy.Pointer() == &enemy && elapsed == level.intframetime;
+    grenadeLeadSample.enemy   = &enemy;
+    grenadeLeadSample.origin  = enemy.origin;
+    grenadeLeadSample.time    = level.inttime;
+
+    // Both positions must come from consecutive visible frames of the same target.
+    if (!consecutive || elapsed <= 0 || elapsed > 200) {
+        return aimPoint;
+    }
+
+    constexpr float minTargetSpeed         = 12.0f;
+    constexpr float maxTargetSpeed         = 400.0f;
+    const Vector    motion                 = displacement * (1000.0f / elapsed);
+    const float     speedSquared           = motion.lengthSquared();
+    const float     horizontalSpeedSquared = motion.lengthXYSquared();
+    if (!std::isfinite(speedSquared) || speedSquared > Square(maxTargetSpeed)
+        || horizontalSpeedSquared < Square(minTargetSpeed)) {
+        return aimPoint;
+    }
+
+    // Stock primary grenades launch around 650 units/s after a minimum charge.
+    // The torso release command runs two animation frames after the button is released.
+    constexpr float stockThrowSpeed   = 650.0f;
+    constexpr float stockReleaseDelay = 0.1f;
+    constexpr float maxLeadTime       = 1.5f;
+    constexpr float maxLeadDistance   = 384.0f;
+    const float releaseDelay = Q_clamp_float(remainingChargeTime + stockReleaseDelay, stockReleaseDelay, maxLeadTime);
+    if (!std::isfinite(releaseDelay)) {
+        return aimPoint;
+    }
+
+    const Vector velocity(motion.x, motion.y, 0.0f);
+    const Vector atLaunch        = aimPoint - controlledEnt->EyePosition() + velocity * releaseDelay;
+    const float  speedDifference = Square(stockThrowSpeed) - horizontalSpeedSquared;
+    const float  alongMotion     = DotProduct(atLaunch, velocity);
+    // Solve the horizontal intercept from the target's estimated position at launch.
+    const float flightTime =
+        (alongMotion + std::sqrt(Square(alongMotion) + speedDifference * atLaunch.lengthXYSquared())) / speedDifference;
+    const float leadTime    = Q_min(releaseDelay + flightTime, maxLeadTime);
+    const float boundedTime = Q_min(leadTime, maxLeadDistance / std::sqrt(horizontalSpeedSquared));
+    return aimPoint + velocity * boundedTime;
+}
+
 void BotController::State_AttackGrenade(Weapon& weapon)
 {
+    static cvar_t  *grenadeLead      = gi.Cvar_Get("g_bot_grenade_lead", "0", 0);
     constexpr float minThrowDistance = 256.0f;
     constexpr float maxThrowDistance = 768.0f;
     const int       viewModelAnim    = controlledEnt->client->ps.iViewModelAnim;
@@ -1121,8 +1243,13 @@ void BotController::State_AttackGrenade(Weapon& weapon)
     }
 
     movement.ClearMove();
+    const float chargeStart = controlledEnt->GetWeaponChargeStartTime();
     // The stock primary projectiles already get upward velocity at launch.
-    const Vector aimPoint = m_pEnemy->centroid;
+    Vector aimPoint = m_pEnemy->centroid;
+    if (grenadeLead->integer && weapon.GetFireType(FIRE_PRIMARY) == FT_PROJECTILE) {
+        const float elapsedCharge = chargeStart ? level.time - chargeStart : 0.0f;
+        aimPoint                  = LeadGrenadeAim(*m_pEnemy, weapon.GetMinChargeTime(FIRE_PRIMARY) - elapsedCharge);
+    }
     rotation.AimAt(aimPoint);
 
     if (!weapon.HasAmmo(FIRE_PRIMARY) || controlledEnt->GetNewActiveWeapon()) {
@@ -1130,16 +1257,13 @@ void BotController::State_AttackGrenade(Weapon& weapon)
     }
 
     // Measure the hold from the player's charge event, which runs during the animation.
-    const float chargeStart = controlledEnt->GetWeaponChargeStartTime();
     if (chargeStart) {
         if (level.time - chargeStart >= weapon.GetMinChargeTime(FIRE_PRIMARY)) {
             return;
         }
     } else if (viewModelAnim != VM_ANIM_CHARGE) {
         // A new grenade charge needs a fresh press after the weapon is ready.
-        const bool idle = viewModelAnim == VM_ANIM_IDLE
-                       || (viewModelAnim >= VM_ANIM_IDLE_0 && viewModelAnim <= VM_ANIM_IDLE_2);
-        if (!idle || !weapon.ReadyToFire(FIRE_PRIMARY, qfalse)) {
+        if (!IsIdleWeaponAnim(viewModelAnim) || !weapon.ReadyToFire(FIRE_PRIMARY, qfalse)) {
             return;
         }
 
@@ -1148,6 +1272,12 @@ void BotController::State_AttackGrenade(Weapon& weapon)
         aimDirection.normalize();
         AngleVectors(controlledEnt->GetViewAngles(), forward, NULL, NULL);
         if (DotProduct(forward, aimDirection) < 0.995f) {
+            return;
+        }
+
+        // Leave the button up so CheckValidWeapon can select a newly loaded firearm.
+        Weapon *best = FindWeaponWithAmmo();
+        if (best && !(best->GetWeaponClass() & WEAPON_CLASS_GRENADE)) {
             return;
         }
     }
@@ -1304,6 +1434,7 @@ void BotController::Spawned(void)
 {
     ClearEnemy();
     ResetObjectiveGoal();
+    doorUse          = {};
     m_iCuriousTime   = 0;
     m_botCmd.buttons = 0;
 }

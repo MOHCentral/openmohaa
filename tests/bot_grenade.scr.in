@@ -57,6 +57,14 @@ main:
 
     local.thrower weapon "weapons/m1_garand.tik"
     waitthread expect_weapon local.thrower "models/weapons/m1_garand.tik" "rearm"
+    // A loaded firearm picked up while holding a usable grenade takes priority.
+    local.thrower takeall
+    local.thrower ammo "grenade" 2
+    local.thrower weapon "weapons/m2frag_grenade.tik"
+    waitthread expect_weapon local.thrower "models/weapons/m2frag_grenade.tik" "before_pickup"
+    wait 1.5
+    local.thrower weapon "weapons/m1_garand.tik"
+    waitthread expect_weapon local.thrower "models/weapons/m1_garand.tik" "pickup"
     println "BOT_GRENADE_DONE"
     stuffcmd "quit"
 end

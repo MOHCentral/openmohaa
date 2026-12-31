@@ -16,6 +16,8 @@ const char translations[] = R"(
 { "red orange blue" "uno dos\ntres cuatro" }
 { "Notify &&& is ready" "Informer &&& est pret" }
 { "From &&& went with &&& this morning" "De &&& est parti avec &&& ce matin" }
+{ "Pair &&& &&&!" "Paire &&& et &&&!" }
+{ "A &&& with &&&!" "B &&& et &&&!" }
 )"
     "{ \"more caf\xc3\xa9\" \"d\xc3\xa9j\xc3\xa0 vu\" }\n";
 
@@ -129,6 +131,8 @@ int main()
     ExpectTranslation("Notify Ava\nLee is ready", "Informer Ava\nLee est pret");
     ExpectTranslation("From Ali went with Bea this morning", "De Ali est parti avec Bea ce matin");
     ExpectTranslation("From\nAli went\nwith Bea this\nmorning\n", "De\nAli est\nparti avec Bea ce\nmatin\n");
+    ExpectTranslation("Pair Al\ni Bea!", "Paire Al\ni et Bea!");
+    ExpectTranslation("A x\nwith y with z!", "B x\nwith y et z!");
     ExpectFallback("From Ali went\nwith Bea at noon");
 
     std::string argument(1005, 'x');

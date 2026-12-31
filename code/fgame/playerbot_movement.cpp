@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "playerbot.h"
 #include "debuglines.h"
 #include "misc.h"
+#include "navigation_recast_load.h"
 
 static int maxFallHeight = 400;
 
@@ -64,6 +65,7 @@ BotMovement::~BotMovement()
 void BotMovement::SetControlledEntity(Player *newEntity)
 {
     controlledEntity = newEntity;
+    m_bAutoCrouched  = false;
     m_pLadder        = nullptr;
     m_pFailedLadder  = nullptr;
     m_recovery       = {};
@@ -74,8 +76,12 @@ void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
     Vector vWishDir;
     Vector vDelta;
 
+    const bool wasCrouchPressed = botcmd.upmove < 0;
     botcmd.forwardmove = 0;
     botcmd.rightmove   = 0;
+    if (wasCrouchPressed) {
+        botcmd.upmove = 0;
+    }
 
     CheckAttractiveNodes();
 
@@ -97,6 +103,7 @@ void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
     }
 
     if (!IsMoving() || !m_pPath) {
+        CheckCrouch(botcmd, wasCrouchPressed);
         return;
     }
 
@@ -295,6 +302,10 @@ void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
     botcmd.rightmove   = (signed char)Q_clamp(y, -127, 127);
     botcmd.upmove      = 0;
 
+    if (CheckCrouch(botcmd, wasCrouchPressed)) {
+        m_bJump = false;
+        return;
+    }
     if (recoveryMove == RecoveryMove::Step) {
         return;
     }
@@ -467,7 +478,7 @@ void BotMovement::MoveOnLadder(FuncLadder *ladder, usercmd_t& botcmd, BotRotatio
     m_bJump = false;
 
     const float gainedHeight = m_bClimbUp ? height - m_fLadderProgressHeight : m_fLadderProgressHeight - height;
-    if (g_navigation_legacy->integer) {
+    if (g_navigation_legacy->integer && !navigationMap.IsValid()) {
         // Legacy paths have no ladder traversal.
         m_ladderMove = LadderMove::Jumping;
     } else if (gainedHeight >= LADDER_PROGRESS_DISTANCE) {
@@ -508,6 +519,35 @@ void BotMovement::MoveOnLadder(FuncLadder *ladder, usercmd_t& botcmd, BotRotatio
 bool BotMovement::ShouldAvoidLadder(const Entity *ladder) const
 {
     return static_cast<Entity *>(m_pFailedLadder) == ladder && level.inttime < m_iLadderRetryTime;
+}
+
+Entity *BotMovement::GetLadderClimbBlocker() const
+{
+    if (m_ladderMove != LadderMove::Climbing || !m_bClimbUp) {
+        return nullptr;
+    }
+
+    Vector forward;
+    controlledEntity->angles.AngleVectorsLeft(&forward);
+    const Vector origin = controlledEntity->origin;
+    const Vector mins   = controlledEntity->mins;
+    const Vector maxs   = controlledEntity->maxs;
+    const Vector head   = origin - forward * 12.06f + Vector(0, 0, maxs.z - 8.0f);
+
+    // Match the clearance checks in Player::CondCanClimbUpLadder and CondCanGetOffLadderTop.
+    constexpr char reason[] = "BotMovement::GetLadderClimbBlocker";
+    trace_t trace = G_Trace(head, vec_zero, vec_zero, head + forward * 40, controlledEntity, MASK_LADDER, true, reason);
+    if (trace.ent && trace.ent->entity == m_pLadder) {
+        trace = G_Trace(origin, mins, maxs, origin + Vector(0, 0, 16), controlledEntity, MASK_BEAM, true, reason);
+    } else if (trace.fraction == 1.0f) {
+        const Vector top = origin + Vector(0, 0, 98);
+        trace = G_Trace(origin, mins, maxs, top, controlledEntity, MASK_BEAM, true, reason);
+        if (trace.fraction == 1.0f) {
+            trace = G_Trace(top, mins, maxs, top + forward * 16, controlledEntity, MASK_BEAM, true, reason);
+        }
+    }
+
+    return trace.fraction < 1.0f && trace.ent ? trace.ent->entity : nullptr;
 }
 
 Vector BotMovement::CalculateDir(const Vector& delta) const
@@ -563,6 +603,62 @@ void BotMovement::CheckEndPos(Entity *entity)
     if (trace.fraction < 0.95f) {
         m_vTargetPos = trace.endpos;
     }
+}
+
+bool BotMovement::CheckCrouch(usercmd_t& botcmd, bool wasCrouchPressed)
+{
+    static cvar_t *enabled = gi.Cvar_Get("g_bot_crouch", "0", 0);
+    if ((!enabled->integer && !m_bAutoCrouched) || botcmd.upmove > 0) {
+        return false;
+    }
+
+    const playerState_t& ps = controlledEntity->client->ps;
+    const bool crouched = controlledEntity->maxs.z == CROUCH_MAXS_Z || controlledEntity->maxs.z == CROUCH_RUN_MAXS_Z;
+    if (!crouched) {
+        m_bAutoCrouched = false;
+    }
+    if (ps.pm_type != PM_NORMAL || (ps.pm_flags & (PMF_NO_MOVE | PMF_FROZEN))
+        || (!controlledEntity->groundentity && !ps.walking)) {
+        return false;
+    }
+
+    const Vector start = controlledEntity->origin;
+    const Vector mins(MINS_X, MINS_Y, MINS_Z);
+    const auto hullBlocked = [&](float height, const Vector& end) {
+        const Vector  maxs(MAXS_X, MAXS_Y, height);
+        const trace_t trace =
+            G_Trace(start, mins, maxs, end, controlledEntity, MASK_PLAYERSOLID, true, "BotMovement::CheckCrouch");
+        return trace.startsolid || trace.allsolid || trace.fraction < 1.0f;
+    };
+
+    // A bot can stop or face away while its standing hull still intersects the ceiling.
+    if (crouched && hullBlocked(MAXS_Z, start)) {
+        return true;
+    }
+    if (botcmd.buttons & BUTTON_USE) {
+        return false;
+    }
+
+    bool needsCrouch = false;
+    if (enabled->integer && (botcmd.forwardmove || botcmd.rightmove)) {
+        const Vector yaw(0, controlledEntity->GetViewAngles().y, 0);
+        Vector       forward, right;
+        yaw.AngleVectors(&forward, &right);
+        Vector direction = forward * botcmd.forwardmove + right * botcmd.rightmove;
+        direction.normalize();
+
+        constexpr float lookAhead = 48.0f;
+        const Vector    end       = start + direction * lookAhead;
+        needsCrouch               = hullBlocked(MAXS_Z, end) && !hullBlocked(CROUCH_MAXS_Z, end);
+    }
+
+    // The stock player states toggle crouch on a new press.
+    const bool changeStance = needsCrouch != crouched && (needsCrouch || m_bAutoCrouched);
+    if (changeStance && !wasCrouchPressed) {
+        botcmd.upmove   = -127;
+        m_bAutoCrouched = true;
+    }
+    return needsCrouch || changeStance;
 }
 
 void BotMovement::CheckJump(usercmd_t& botcmd)

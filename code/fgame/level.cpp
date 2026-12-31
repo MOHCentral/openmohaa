@@ -1553,9 +1553,7 @@ void Level::ServerSpawned(void)
 
         Unregister(STRING_SPAWN);
 
-        if (!g_navigation_legacy->integer && g_gametype->integer != GT_SINGLE_PLAYER) {
-            // Added in OPM
-            //  Recast navigation
+        if (g_gametype->integer != GT_SINGLE_PLAYER) {
             navigationMap.LoadWorldMap(m_mapfile);
         }
     } else {

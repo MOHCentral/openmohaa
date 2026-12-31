@@ -222,6 +222,26 @@ static void TestStalledLoopbackMaster(void)
     ServerListFree(list);
 }
 
+static void TestStalledMasterKeepsCompleteRecords(void)
+{
+    GServerList list = NewList();
+    list->async = 1;
+    list->querytype = qt_status;
+    list->nextupdate = 0;
+    list->startslindex = masterCount;
+    CHECK(InitUpdateList(list) == 0);
+    ServerListModeChange(list, sl_listxfer);
+    ServerListAddServer(list, inet_addr("127.0.0.1"), 1, qt_status);
+    // The last master timed out after sending this record, before its final marker.
+    CHECK(ServerListThink(list) == 0);
+    CHECK(ServerListState(list) == sl_querying);
+    CHECK(list->updatesinitialized);
+    CHECK(ServerListHalt(list) == 0);
+    CHECK(ServerListState(list) == sl_idle);
+    CHECK(!list->updatesinitialized);
+    ServerListFree(list);
+}
+
 static void TestFailedResolution(void)
 {
     GServerList list;
@@ -288,6 +308,7 @@ int main(void)
     TestBlockedDnsAndCancellation();
     TestStalledLoopbackMaster();
     TestFailedResolution();
+    TestStalledMasterKeepsCompleteRecords();
     TestOverlappingMasterReplies();
     TestAuxUpdateDoesNotFetchMasters();
     masterCount = 0;
