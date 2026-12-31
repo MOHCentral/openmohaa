@@ -2434,7 +2434,11 @@ const vec2_t& UIWidget::getVirtualScale() const
 
 const vec2_t& UIWidget::getHighResScale() const
 {
-    return m_hudScale != 1.0f ? m_vVirtualScale : uid.scaleRes;
+    if (m_hudScale != 1.0f) {
+        return m_vVirtualScale;
+    }
+
+    return uid.scaleRes;
 }
 
 void UIWidget::SetHudScale(float scale)
