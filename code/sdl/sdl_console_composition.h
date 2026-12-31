@@ -22,13 +22,14 @@ static inline void IN_ConsoleCompositionReset( inConsoleComposition_t *state )
 	state->interveningKeyDowns = 0;
 }
 
-static inline void IN_ConsoleCompositionKeyDown( inConsoleComposition_t *state, keyNum_t key, int canCompose )
+static inline void IN_ConsoleCompositionKeyDown( inConsoleComposition_t *state, keyNum_t key, int symbol )
 {
 	state->lastKeyDown = key;
 	if( key == K_CONSOLE ) {
-		// A dead key may emit this character only after keyup, together
-		// with the next key's text.
-		state->pendingConsoleCharacter = canCompose;
+		// A dead key may have an unknown symbol (0). Exclude control
+		// characters and SDL scancodes, which are outside Unicode.
+		state->pendingConsoleCharacter = symbol == 0 ||
+			( symbol >= ' ' && symbol != 0x7f && symbol <= 0x10ffff );
 		state->interveningKeyDowns = 0;
 	} else if( state->pendingConsoleCharacter && key != K_SHIFT && key != K_CTRL &&
 		key != K_ALT && key != K_MODE && key != K_COMMAND && key != K_SUPER ) {
