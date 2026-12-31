@@ -1,0 +1,76 @@
+main:
+    wait 2
+    local.bot = $player
+    println ("BOT_LADDER_PLAYER " + (isBot local.bot))
+    local.goal = spawn AttractiveNode origin "2400 1231 28"
+    local.goal.stay_time = 120
+    local.goal.distance = 10000
+
+    waitthread start_below local.bot
+    waitthread sample "ascent" local.bot 50
+
+    local.goal.origin = (2565 1231 -165)
+    waitthread attach_from_above local.bot
+    waitthread sample "descent" local.bot 50
+
+    // Reuse the ladder brush as a solid blocker above the top exit.
+    local.goal.origin = (2400 1231 28)
+    local.ceiling = spawn script_object model "*4" origin "2513 1231 216"
+    local.ceiling solid
+    waitthread start_below local.bot
+    waitthread sample "blocked_exit" local.bot 80
+    local.ceiling remove
+
+    // Start the next attempt after the failed ladder's retry delay.
+    setcvar "g_bot_manualmove" "1"
+    wait 3.2
+    local.ceiling = spawn script_object model "*4" origin "2513 1231 89"
+    local.ceiling solid
+    waitthread start_below local.bot
+    thread block_retreat local.bot
+    setcvar "g_bot_manualmove" "0"
+    waitthread sample "blocked_rung" local.bot 95
+    println "BOT_LADDER_DONE"
+end
+
+start_below local.bot:
+    local.bot.origin = (2540 1231 -157)
+    local.bot.angles = (0 180 0)
+    local.bot.viewangles = (0 180 0)
+end
+
+attach_from_above local.bot:
+    // Aim the server-side use trace at the ladder to start a top mount.
+    setcvar "g_bot_manualmove" "1"
+    local.bot.origin = (2475 1231 35)
+    local.bot.angles = (0 0 0)
+    local.cam = spawn func_camera origin "2475 1231 120" angles "75 0 0"
+    waitframe
+    cuecamera local.cam
+    wait 0.15
+    local.bot forcetorsostate "USE_LADDER"
+    cueplayer
+    local.cam remove
+    setcvar "g_bot_manualmove" "0"
+end
+
+block_retreat local.bot:
+    // Close the rung below only after the bot has climbed past it.
+    while (local.bot.origin[2] < -119)
+    {
+        waitframe
+    }
+    local.block = spawn script_object model "*4" origin "2513 1231 -239"
+    local.block solid
+    println "BOT_LADDER_RETREAT_BLOCKED"
+end
+
+sample local.scenario local.bot local.count:
+    for (local.i = 0; local.i < local.count; local.i++)
+    {
+        local.state = local.bot gettorsostate
+        local.position = local.bot.origin
+        println ("BOT_LADDER_SAMPLE " + local.scenario + " " + local.state + " " + local.position[0] + " " + local.position[2])
+        wait 0.1
+    }
+end

@@ -244,6 +244,7 @@ public:
     void           FireWeapon(Event *ev);
     void           StopFireWeapon(Event *ev);
     void           ChargeWeapon(Event *ev);
+    float          GetWeaponChargeStartTime() const { return charge_start_time; }
     virtual void   EventForceLandmineMeasure(Event *ev);
     void           EventSetWeaponIdleState(Event *ev);
     void           EventPingForMines(Event *ev);
