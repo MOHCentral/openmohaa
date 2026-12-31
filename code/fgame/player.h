@@ -606,6 +606,7 @@ public:
     void InitTorsoStateTable(void);
     void LoadStateTable(void);
     void ResetState(Event *ev);
+    void NotifyStateWaiters(bool torsoChanged, bool legsChanged);
     void EvaluateState(State *forceTorso = NULL, State *forceLegs = NULL);
 
     void     CheckGround(void) override;
@@ -785,6 +786,7 @@ public:
     void AmmoAmountChanged(Ammo *ammo, int inclip = 0) override;
 
     void WaitForState(Event *ev);
+    void WaitForPlayerState(Event *ev);
     void SkipCinematic(Event *ev);
     void SetDamageMultiplier(Event *ev);
     void LogStats(Event *ev);

@@ -33,6 +33,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "weapon.h"
 #include "trigger.h"
 #include "scriptmaster.h"
+#include "scriptthread.h"
 #include "scriptexception.h"
 #include "navigate.h"
 #include "misc.h"
@@ -664,6 +665,17 @@ Event EV_Player_WaitForState
     "When set, the player will clear waitforplayer when this state is hit\n"
     "in the legs or torso.",
     EV_NORMAL
+);
+Event EV_Player_WaitForPlayerState
+(
+    "waitforplayerstate",
+    EV_DEFAULT,
+    "ss",
+    "part state",
+    "Waits until the player's torso or legs enters the exact named state. "
+    "The part must be torso or legs; an already active state returns immediately.",
+    EV_NORMAL,
+    Event::RegistrationOrder::Append
 );
 Event EV_Player_LogStats
 (
@@ -1859,6 +1871,7 @@ CLASS_DECLARATION(Sentient, Player, "player") {
     {&EV_Player_StopWatchingActor,        &Player::StopWatchingActor            },
     {&EV_Player_SetDamageMultiplier,      &Player::SetDamageMultiplier          },
     {&EV_Player_WaitForState,             &Player::WaitForState                 },
+    {&EV_Player_WaitForPlayerState,       &Player::WaitForPlayerState           },
     {&EV_Player_LogStats,                 &Player::LogStats                     },
     {&EV_Player_TakePain,                 &Player::SetTakePain                  },
     {&EV_Player_SkipCinematic,            &Player::SkipCinematic                },
@@ -5165,6 +5178,8 @@ void Player::ResetState(Event *ev)
 {
     movecontrol = MOVECONTROL_LEGS;
     LoadStateTable();
+    // Reset installs both states directly, outside EvaluateState.
+    NotifyStateWaiters(true, true);
 }
 
 void Player::StartPush(void)
@@ -5411,6 +5426,13 @@ void Player::TurnLegs(Event *ev)
     setAngles(angles);
 }
 
+static str PlayerStateWaitName(const char *part, const char *state)
+{
+    str name = state;
+    name.toupper();
+    return str("playerstate:") + part + ":" + name;
+}
+
 void Player::EvaluateState(State *forceTorso, State *forceLegs)
 {
     int           count;
@@ -5441,6 +5463,8 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
     // When the state changes, we reevaluate the state so that if the
     // conditions aren't met in the new state, we don't play one frame of
     // the animation for that state before going to the next state.
+    // A torso transition can replace the legs state before its own evaluation.
+    startstate_Legs  = currentState_Legs;
     startstate_Torso = laststate_Torso = currentState_Torso;
     count                              = 0;
     do {
@@ -5582,7 +5606,7 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
     // When the state changes, we reevaluate the state so that if the
     // conditions aren't met in the new state, we don't play one frame of
     // the animation for that state before going to the next state.
-    startstate_Legs = laststate_Legs = currentState_Legs;
+    laststate_Legs = currentState_Legs;
     if (movecontrol == MOVECONTROL_LEGS) {
         count = 0;
         do {
@@ -5705,6 +5729,51 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
 
     // This is so we don't remember pain when we change to a state that has a PAIN condition
     pain = 0;
+
+    NotifyStateWaiters(startstate_Torso != currentState_Torso, startstate_Legs != currentState_Legs);
+}
+
+void Player::NotifyStateWaiters(bool torsoChanged, bool legsChanged)
+{
+    if (!m_NotifyList || (!torsoChanged && !legsChanged)) {
+        return;
+    }
+
+    // Detach both sets before resuming scripts. A torso callback can change the
+    // legs state and register a new wait that must not see the earlier transition.
+    ConList              waiters;
+    Container<const_str> names;
+    auto collect = [&](const char *part, State *state) {
+        const_str name = Director.AddString(PlayerStateWaitName(part, state->getName()));
+        ConList  *list = m_NotifyList->findKeyValue(name);
+        if (list) {
+            UnregisterTargets(name, *list, waiters, names);
+            m_NotifyList->remove(name);
+        }
+    };
+
+    // As in Listener::UnregisterAll, the list is resumed in reverse order.
+    if (legsChanged && currentState_Legs) {
+        collect("legs", currentState_Legs);
+    }
+    if (torsoChanged && currentState_Torso) {
+        collect("torso", currentState_Torso);
+    }
+    if (m_NotifyList->isEmpty()) {
+        delete m_NotifyList;
+        m_NotifyList = NULL;
+        if (!DisableListenerNotify) {
+            StoppedNotify();
+        }
+    }
+
+    SafePtr<Player> self = this;
+    for (int i = waiters.NumObjects(); i > 0; --i) {
+        Listener *thread = waiters.ObjectAt(i);
+        if (thread && !DisableListenerNotify) {
+            thread->StoppedWaitFor(names.ObjectAt(i), !self);
+        }
+    }
 }
 
 void Player::SelectPreviousItem(Event *ev)
@@ -8380,6 +8449,35 @@ void Player::AmmoAmountChanged(Ammo *ammo, int ammo_in_clip)
 void Player::WaitForState(Event *ev)
 {
     waitForState = ev->GetString(1);
+}
+
+void Player::WaitForPlayerState(Event *ev)
+{
+    ScriptThread *thread = Director.CurrentThread();
+    if (!thread) {
+        throw ScriptException("waitforplayerstate requires a script thread.\n");
+    }
+
+    str part = ev->GetString(1);
+    part.tolower();
+    State *current;
+    if (part == "torso") {
+        current = currentState_Torso;
+    } else if (part == "legs") {
+        current = currentState_Legs;
+    } else {
+        throw ScriptException("waitforplayerstate part must be torso or legs.\n");
+    }
+
+    str state = ev->GetString(2);
+    if (!state.length()) {
+        throw ScriptException("waitforplayerstate requires a state name.\n");
+    }
+    if (current && !state.icmp(current->getName())) {
+        return;
+    }
+
+    Register(PlayerStateWaitName(part, state), thread);
 }
 
 void Player::SetDamageMultiplier(Event *ev)
