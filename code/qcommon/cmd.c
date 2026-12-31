@@ -223,8 +223,8 @@ void Cbuf_Execute (int msec)
 					else if (! in_slash_comment && text[i] == '/' && text[i+1] == '*')
 						in_star_comment = qtrue;
 					else if (in_star_comment && text[i] == '*' && text[i+1] == '/') {
-						// A block comment is not a command separator, so the
-						// command continues past it to the real line break
+						// Fixed in OPM
+						//  The rest of the line still belongs to this command.
 						in_star_comment = qfalse;
 						i++;
 					}
@@ -645,6 +645,7 @@ char *Cmd_Cmd(void)
 void Cmd_Args_Sanitize(void)
 {
 	int i;
+	const qboolean isCallVote = !Q_stricmp(Cmd_Argv(0), "callvote");
 
 	for(i = 1; i < cmd_argc; i++)
 	{
@@ -658,9 +659,9 @@ void Cmd_Args_Sanitize(void)
 			++c;
 		}
 
-		// Target callvote specifically (the only known vanilla qvm vector)
-		// as otherwise normal chat would also get filtered
-		if (!Q_stricmp(Cmd_Argv(0), "callvote")) {
+		// Fixed in OPM
+		//  Keep comment markers in non-vote arguments such as chat URLs.
+		if (isCallVote) {
 			for (c = cmd_argv[i]; *c; c++) {
 				if (c[0] == '/' && (c[1] == '/' || c[1] == '*'))
 					*c = ' ';

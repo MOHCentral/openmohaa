@@ -83,6 +83,8 @@ dm/mohdm2
 
 Players can then use `callvote map dm/mohdm2`, `vote yes`, and `vote no`. Numbered Spearhead and Breakthrough menu options remain independent. Configure those separately in `callvote.cfg`.
 
+Vote arguments cannot contain comment markers (`//`, `/*`, or `*/`). For a player name containing one of these sequences, use `callvote clientkick <slot>` if the server allows it. This filtering only applies to votes.
+
 ### `g_door_reopen_blocked`
 
 Automatically reopens the door from the opposite side when blocked. Defaults to `1`.

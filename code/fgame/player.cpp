@@ -10223,6 +10223,8 @@ void Player::CallVote(Event *ev)
                 return;
             }
 
+            // Fixed in OPM
+            //  Pass multiword vote text as one argument to the configured command.
             level.m_voteString = va("%s \"%s\"", voteOptionCommand.c_str(), arg2.c_str());
             level.m_voteName   = va("%s %s", gi.LV_ConvertString(voteOptionName.c_str()), arg2.c_str());
             break;
