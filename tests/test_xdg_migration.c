@@ -1,7 +1,27 @@
 /*
- * Regression test for NULL dereference when creating .xdgMigrationRefused
- * fails in Sys_ShouldUseLegacyHomePath (ioquake/ioq3@d145e393).
- */
+===========================================================================
+Copyright (C) 2026 the OpenMoHAA team
+
+This file is part of OpenMoHAA source code.
+
+OpenMoHAA source code is free software; you can redistribute it
+and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation; either version 2 of the License,
+or (at your option) any later version.
+
+OpenMoHAA source code is distributed in the hope that it will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with OpenMoHAA source code; if not, write to the Free Software
+Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+===========================================================================
+*/
+
+// Added in OPM
+//  Declining migration must keep the legacy home even if the marker cannot be saved.
 
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700
@@ -120,11 +140,14 @@ void Z_Free(void *ptr)
     free(ptr);
 }
 
-static void RunSubtest(const char *binDir, const char *homeDir, const char *xdgDir,
-    const char *legacyDir, int makeReadOnly)
+static int RunSubtest(const char *binDir, const char *homeDir, const char *xdgDir,
+    const char *legacyDir, int expectWriteFailure)
 {
     pid_t pid;
     int   status = 0;
+    char  prompted[MAX_OSPATH];
+    int   length = snprintf(prompted, sizeof(prompted), "%s/prompted", homeDir);
+    CHECK(length > 0 && length < (int)sizeof(prompted));
 
     fflush(stdout);
     fflush(stderr);
@@ -152,8 +175,8 @@ static void RunSubtest(const char *binDir, const char *homeDir, const char *xdgD
         len = snprintf(refusedPath, sizeof(refusedPath), "%s/.xdgMigrationRefused", legacyDir);
         CHECK(len > 0 && len < (int)sizeof(refusedPath));
 
-        if (makeReadOnly && geteuid() != 0) {
-            CHECK(access(refusedPath, F_OK) != 0);
+        if (expectWriteFailure) {
+            CHECK(access(refusedPath, F_OK) != 0 && errno == ENOENT);
         } else {
             CHECK(access(refusedPath, F_OK) == 0);
         }
@@ -162,16 +185,23 @@ static void RunSubtest(const char *binDir, const char *homeDir, const char *xdgD
     }
 
     CHECK(waitpid(pid, &status, 0) == pid);
+    // The engine also treats a failed dialog launch as a refusal.
+    int dialogRan = unlink(prompted) == 0;
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         if (WIFSIGNALED(status)) {
-            fprintf(stderr, "Subtest (readOnly=%d) crashed with signal %d\n",
-                makeReadOnly, WTERMSIG(status));
+            fprintf(stderr, "Subtest (expectWriteFailure=%d) crashed with signal %d\n",
+                expectWriteFailure, WTERMSIG(status));
         } else {
-            fprintf(stderr, "Subtest (readOnly=%d) failed with exit code %d\n",
-                makeReadOnly, WEXITSTATUS(status));
+            fprintf(stderr, "Subtest (expectWriteFailure=%d) failed with exit code %d\n",
+                expectWriteFailure, WEXITSTATUS(status));
         }
-        exit(1);
+        return 1;
     }
+    if (!dialogRan) {
+        fprintf(stderr, "The migration dialog stub did not run.\n");
+        return 1;
+    }
+    return 0;
 }
 
 int main(void)
@@ -205,21 +235,24 @@ int main(void)
     CHECK(mkdir(binDir, 0755) == 0);
     script = fopen(zenityPath, "w");
     CHECK(script != NULL);
-    CHECK(fputs("#!/bin/sh\nexit 1\n", script) != EOF);
+    CHECK(fputs("#!/bin/sh\n: > \"$HOME/prompted\"\nexit 1\n", script) != EOF);
     CHECK(fclose(script) == 0);
     CHECK(chmod(zenityPath, 0755) == 0);
 
     CHECK(mkdir(homeRo, 0755) == 0);
     CHECK(mkdir(legacyRo, 0755) == 0);
-    if (geteuid() != 0) {
+    if (geteuid() == 0) {
+        // Root can write through mode 0555. A missing parent makes fopen fail even as root.
+        CHECK(symlink("missing/marker", refusedRo) == 0);
+    } else {
         CHECK(chmod(legacyRo, 0555) == 0);
     }
 
     CHECK(mkdir(homeRw, 0755) == 0);
     CHECK(mkdir(legacyRw, 0755) == 0);
 
-    RunSubtest(binDir, homeRo, xdgDir, legacyRo, 1);
-    RunSubtest(binDir, homeRw, xdgDir, legacyRw, 0);
+    int failed = RunSubtest(binDir, homeRo, xdgDir, legacyRo, 1);
+    failed |= RunSubtest(binDir, homeRw, xdgDir, legacyRw, 0);
 
     if (geteuid() != 0) {
         chmod(legacyRo, 0755);
@@ -234,6 +267,9 @@ int main(void)
     rmdir(binDir);
     rmdir(tmpRoot);
 
+    if (failed) {
+        return 1;
+    }
     printf("test_xdg_migration passed\n");
     return 0;
 }

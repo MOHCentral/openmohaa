@@ -432,7 +432,8 @@ static qboolean Sys_ShouldUseLegacyHomePath(void)
 		if( result == DR_YES )
 			return !Sys_MigrateToXDG( );
 
-		// Guard against asking again in future
+		// Fixed in OPM
+		//  A read-only legacy directory cannot record the refusal.
 		FILE *migrationRefusedFile = fopen( migrationRefusedPath, "w" );
 		if( migrationRefusedFile )
 			fclose( migrationRefusedFile );
