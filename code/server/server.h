@@ -108,6 +108,7 @@ typedef struct {
 	float			frameTime;
 	struct cmodel_s	*models[MAX_MODELS];
 	char			*configstrings[MAX_CONFIGSTRINGS];
+	qboolean		soundOverflowWarned;
 	svEntity_t		svEntities[MAX_GENTITIES];
 
 	int				farplane;
@@ -489,11 +490,15 @@ void SV_Savegame_f( void );
 void SV_Autosavegame_f( void );
 
 //
-// sv_init.c
+// sv_save_time.c
 //
 void SV_ClearSvsTimeFixups( void );
 void SV_FinishSvsTimeFixups( void );
 void SV_AddSvsTimeFixup( int *piTime );
+
+//
+// sv_init.c
+//
 void SV_SetConfigstring( int index, const char *val );
 char *SV_GetConfigstring( int index );
 int SV_FindIndex( const char *name, int start, int max, qboolean create );

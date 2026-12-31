@@ -88,4 +88,6 @@ include(windows_wrapper)
 
 include(post_configure)
 #include(installer)
+include(tests/team_spawn)
 include(tests/all)
+include(tests/tow_compass)

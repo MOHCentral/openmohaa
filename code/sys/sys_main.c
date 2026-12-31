@@ -20,6 +20,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+
 #include <signal.h>
 #include <stdlib.h>
 #include <limits.h>
@@ -30,6 +34,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <string.h>
 #include <ctype.h>
 #include <errno.h>
+
+#if defined(__linux__)
+#include <dlfcn.h>
+#endif
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
@@ -53,6 +61,17 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 static char binaryPath[ MAX_OSPATH ] = { 0 };
 static char installPath[ MAX_OSPATH ] = { 0 };
+
+qboolean Sys_DllAddressIsLoaded( const void *address )
+{
+#if defined(__linux__)
+	Dl_info info;
+	return dladdr( address, &info ) != 0 ? qtrue : qfalse;
+#else
+	(void)address;
+	return qfalse;
+#endif
+}
 
 /*
 =================
