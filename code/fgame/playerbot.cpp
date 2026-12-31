@@ -261,6 +261,11 @@ bool BotController::CheckWindows(void)
     return false;
 }
 
+static bool IsIdleWeaponAnim(int anim)
+{
+    return anim == VM_ANIM_IDLE || (anim >= VM_ANIM_IDLE_0 && anim <= VM_ANIM_IDLE_2);
+}
+
 void BotController::CheckValidWeapon()
 {
     Weapon *weapon = controlledEnt->GetActiveWeapon(WEAPON_MAIN);
@@ -270,6 +275,15 @@ void BotController::CheckValidWeapon()
     } else if (!weapon->HasAmmo(FIRE_PRIMARY) && !controlledEnt->GetNewActiveWeapon()) {
         // In case the current weapon has no ammo, use the best available weapon
         UseWeaponWithAmmo();
+    } else if ((weapon->GetWeaponClass() & WEAPON_CLASS_GRENADE)
+               && !controlledEnt->GetNewActiveWeapon() && !controlledEnt->GetWeaponChargeStartTime()
+               && !(m_botCmd.buttons & (BUTTON_ATTACKLEFT | BUTTON_ATTACKRIGHT))
+               && IsIdleWeaponAnim(controlledEnt->client->ps.iViewModelAnim)) {
+        // Prefer a newly acquired firearm without interrupting an active throw.
+        Weapon *best = FindWeaponWithAmmo();
+        if (best && !(best->GetWeaponClass() & WEAPON_CLASS_GRENADE)) {
+            controlledEnt->useWeapon(best, WEAPON_MAIN);
+        }
     }
 }
 
@@ -815,11 +829,17 @@ void BotController::State_Attack(void)
     bool    bNoMove = false;
     bool    bFiring = false;
 
+    if (pWeap && (pWeap->GetWeaponClass() & WEAPON_CLASS_GRENADE)) {
+        State_AttackGrenade(*pWeap);
+        return;
+    }
+
     if (!m_pEnemy || !IsValidEnemy(m_pEnemy)) {
         // Ignore dead enemies
         m_iAttackTime = 0;
         return;
     }
+
     float fDistanceSquared = (m_pEnemy->origin - controlledEnt->origin).lengthSquared();
 
     m_vOldEnemyPos = m_vLastEnemyPos;
@@ -1047,6 +1067,80 @@ void BotController::State_Attack(void)
     }
 }
 
+void BotController::State_AttackGrenade(Weapon& weapon)
+{
+    constexpr float minThrowDistance = 256.0f;
+    constexpr float maxThrowDistance = 768.0f;
+    const int       viewModelAnim    = controlledEnt->client->ps.iViewModelAnim;
+    m_botCmd.buttons &= ~(BUTTON_ATTACKLEFT | BUTTON_ATTACKRIGHT);
+
+    // Keep the aim steady until the release animation spawns the projectile.
+    if (viewModelAnim == VM_ANIM_FIRE) {
+        movement.ClearMove();
+        m_iLastFireTime = level.inttime;
+        return;
+    }
+    if (!m_pEnemy || !IsValidEnemy(m_pEnemy)) {
+        m_iAttackTime = 0;
+        return;
+    }
+
+    // The enemy has already been acquired. Check sight independently of the current aim.
+    const float maxSightDistance = Q_min(world->m_fAIVisionDistance, world->farplane_distance * 0.828);
+    const bool  canSee           = controlledEnt->CanSee(m_pEnemy, 0, maxSightDistance, false);
+    if (canSee) {
+        m_vLastEnemyPos = m_pEnemy->origin;
+    }
+    const float distanceSquared = (m_vLastEnemyPos - controlledEnt->origin).lengthSquared();
+    if (!canSee || distanceSquared < Square(minThrowDistance) || distanceSquared > Square(maxThrowDistance)) {
+        if (viewModelAnim == VM_ANIM_CHARGE) {
+            // Let the player state release the grenade while still facing the last aim point.
+            return;
+        }
+        if (canSee && distanceSquared < Square(minThrowDistance)) {
+            movement.AvoidPath(m_vLastEnemyPos, minThrowDistance);
+        } else {
+            movement.MoveTo(m_vLastEnemyPos);
+        }
+        AimAtAimNode();
+        if (!canSee && movement.MoveDone()) {
+            ClearEnemy();
+        }
+        return;
+    }
+
+    movement.ClearMove();
+    // The stock primary projectiles already get upward velocity at launch.
+    const Vector aimPoint = m_pEnemy->centroid;
+    rotation.AimAt(aimPoint);
+
+    if (!weapon.HasAmmo(FIRE_PRIMARY) || controlledEnt->GetNewActiveWeapon()) {
+        return;
+    }
+
+    // Measure the hold from the player's charge event, which runs during the animation.
+    const float chargeStart = controlledEnt->GetWeaponChargeStartTime();
+    if (chargeStart) {
+        if (level.time - chargeStart >= weapon.GetMinChargeTime(FIRE_PRIMARY)) {
+            return;
+        }
+    } else if (viewModelAnim != VM_ANIM_CHARGE) {
+        // A new grenade charge needs a fresh press after the weapon is ready.
+        if (!IsIdleWeaponAnim(viewModelAnim) || !weapon.ReadyToFire(FIRE_PRIMARY, qfalse)) {
+            return;
+        }
+
+        Vector forward;
+        Vector aimDirection = aimPoint - controlledEnt->EyePosition();
+        aimDirection.normalize();
+        AngleVectors(controlledEnt->GetViewAngles(), forward, NULL, NULL);
+        if (DotProduct(forward, aimDirection) < 0.995f) {
+            return;
+        }
+    }
+    m_botCmd.buttons |= BUTTON_ATTACKLEFT;
+}
+
 /*
 ====================
 Grenade state
@@ -1104,44 +1198,29 @@ void BotController::State_BeginWeapon(void)
 
 Weapon *BotController::FindWeaponWithAmmo()
 {
-    Weapon               *next;
-    int                   n;
-    int                   j;
-    int                   bestrank;
-    Weapon               *bestweapon;
-    const Container<int>& inventory = controlledEnt->getInventory();
+    const Container<int>& inventory   = controlledEnt->getInventory();
+    Weapon               *bestWeapon  = NULL;
+    Weapon               *bestGrenade = NULL;
 
-    n = inventory.NumObjects();
-
-    // Search until we find the best weapon with ammo
-    bestweapon = NULL;
-    bestrank   = -999999;
-
-    for (j = 1; j <= n; j++) {
-        next = (Weapon *)G_GetEntity(inventory.ObjectAt(j));
-
-        assert(next);
-        if (!next->IsSubclassOfWeapon() || next->IsSubclassOfInventoryItem()) {
+    for (int i = 1; i <= inventory.NumObjects(); i++) {
+        Entity *item = G_GetEntity(inventory.ObjectAt(i));
+        if (!item || !item->IsSubclassOfWeapon() || item->IsSubclassOfInventoryItem()) {
             continue;
         }
 
-        if (next->GetWeaponClass() & WEAPON_CLASS_THROWABLE) {
+        Weapon   *weapon      = static_cast<Weapon *>(item);
+        const int weaponClass = weapon->GetWeaponClass();
+        if ((weaponClass & WEAPON_CLASS_ITEM) || !weapon->HasAmmo(FIRE_PRIMARY)) {
             continue;
         }
 
-        if (next->GetRank() < bestrank) {
-            continue;
+        Weapon *&best = (weaponClass & WEAPON_CLASS_GRENADE) ? bestGrenade : bestWeapon;
+        if (!best || weapon->GetRank() >= best->GetRank()) {
+            best = weapon;
         }
-
-        if (!next->HasAmmo(FIRE_PRIMARY)) {
-            continue;
-        }
-
-        bestweapon = (Weapon *)next;
-        bestrank   = bestweapon->GetRank();
     }
 
-    return bestweapon;
+    return bestWeapon ? bestWeapon : bestGrenade;
 }
 
 Weapon *BotController::FindMeleeWeapon()
