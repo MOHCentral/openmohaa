@@ -457,6 +457,18 @@ Event EV_ScriptThread_GetEntByEntnum // Added in 2.30
      "Gets the specified entity",
      EV_RETURN
 );
+// Keep these events together after the existing item and player events.
+// Savegames reference the numeric IDs assigned during registration.
+Event EV_Entity_GetMapEntityNum
+(
+    "mapentitynum",
+    EV_DEFAULT,
+    NULL,
+    NULL,
+    "The entity's index in the BSP entity list, or -1 for a runtime entity.",
+    EV_GETTER,
+    Event::RegistrationOrder::Append
+);
 Event EV_ScriptThread_GetMapEntity
 (
     "getmapentity",
@@ -464,7 +476,8 @@ Event EV_ScriptThread_GetMapEntity
     "i",
     "map_entity_number",
     "Gets an entity by its zero-based position in the BSP entity list, independent of client and bot slots.",
-    EV_RETURN
+    EV_RETURN,
+    Event::RegistrationOrder::Append
 );
 Event EV_ScriptThread_RemoveEnt
 (
@@ -480,7 +493,9 @@ Event EV_ScriptThread_RemoveMapEntity
     EV_CHEAT,
     "i",
     "map_entity_number",
-    "Removes an entity by its zero-based position in the BSP entity list. Does not remove runtime entities."
+    "Removes an entity by its zero-based position in the BSP entity list. Does not remove runtime entities.",
+    EV_NORMAL,
+    Event::RegistrationOrder::Append
 );
 // Changed in OPM
 //  Allow including/excluding sub-classes

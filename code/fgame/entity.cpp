@@ -1365,15 +1365,7 @@ Event EV_Entity_GetRadnum
     "entity's radnum",
     EV_GETTER
 );
-Event EV_Entity_GetMapEntityNum
-(
-    "mapentitynum",
-    EV_DEFAULT,
-    NULL,
-    NULL,
-    "The entity's index in the BSP entity list, or -1 for a runtime entity.",
-    EV_GETTER
-);
+extern Event EV_Entity_GetMapEntityNum;
 Event EV_Entity_SetRotatedBbox
 (
     "rotatedbbox",
