@@ -49,7 +49,7 @@ int main( void )
 	const int ordinary[] = { 'a' };
 
 	// An ordinary console key and its immediate text toggle only once.
-	IN_ConsoleCompositionKeyDown( &input.composition, K_CONSOLE );
+	IN_ConsoleCompositionKeyDown( &input.composition, K_CONSOLE, 1 );
 	input.toggles++;
 	textEvent( &input, tilde, 1 );
 	IN_ConsoleCompositionKeyUp( &input.composition );
@@ -60,12 +60,12 @@ int main( void )
 	// Dead-key text can arrive after console keyup, with the next key's
 	// text. The delayed tilde is consumed and the next character survives.
 	reset( &input );
-	IN_ConsoleCompositionKeyDown( &input.composition, K_CONSOLE );
+	IN_ConsoleCompositionKeyDown( &input.composition, K_CONSOLE, 1 );
 	input.toggles++;
 	IN_ConsoleCompositionKeyUp( &input.composition );
-	IN_ConsoleCompositionKeyDown( &input.composition, K_SHIFT );
+	IN_ConsoleCompositionKeyDown( &input.composition, K_SHIFT, 0 );
 	IN_ConsoleCompositionKeyUp( &input.composition );
-	IN_ConsoleCompositionKeyDown( &input.composition, 'x' );
+	IN_ConsoleCompositionKeyDown( &input.composition, 'x', 1 );
 	textEvent( &input, delayedNoncomposable, 2 );
 	IN_ConsoleCompositionKeyUp( &input.composition );
 	CHECK( input.toggles == 1 && input.characterCount == 1 && input.characters[0] == 'x' );
@@ -73,10 +73,10 @@ int main( void )
 	// A composed Unicode character remains text; a later independently
 	// entered console character still toggles.
 	reset( &input );
-	IN_ConsoleCompositionKeyDown( &input.composition, K_CONSOLE );
+	IN_ConsoleCompositionKeyDown( &input.composition, K_CONSOLE, 1 );
 	input.toggles++;
 	IN_ConsoleCompositionKeyUp( &input.composition );
-	IN_ConsoleCompositionKeyDown( &input.composition, 'a' );
+	IN_ConsoleCompositionKeyDown( &input.composition, 'a', 1 );
 	textEvent( &input, composed, 1 );
 	IN_ConsoleCompositionKeyUp( &input.composition );
 	textEvent( &input, tilde, 1 );
@@ -84,7 +84,7 @@ int main( void )
 
 	// Only the console key's first immediate character is consumed.
 	reset( &input );
-	IN_ConsoleCompositionKeyDown( &input.composition, K_CONSOLE );
+	IN_ConsoleCompositionKeyDown( &input.composition, K_CONSOLE, 1 );
 	input.toggles++;
 	textEvent( &input, immediateWithText, 2 );
 	CHECK( input.toggles == 1 && input.characterCount == 1 && input.characters[0] == 0x1f642 );
@@ -92,20 +92,30 @@ int main( void )
 
 	// A non-text navigation key cannot leave stale suppression behind.
 	reset( &input );
-	IN_ConsoleCompositionKeyDown( &input.composition, K_CONSOLE );
+	IN_ConsoleCompositionKeyDown( &input.composition, K_CONSOLE, 1 );
 	input.toggles++;
 	IN_ConsoleCompositionKeyUp( &input.composition );
-	IN_ConsoleCompositionKeyDown( &input.composition, K_LEFTARROW );
+	IN_ConsoleCompositionKeyDown( &input.composition, K_LEFTARROW, 0 );
 	IN_ConsoleCompositionKeyUp( &input.composition );
-	IN_ConsoleCompositionKeyDown( &input.composition, 'a' );
+	IN_ConsoleCompositionKeyDown( &input.composition, 'a', 1 );
 	textEvent( &input, ordinary, 1 );
 	IN_ConsoleCompositionKeyUp( &input.composition );
 	textEvent( &input, tilde, 1 );
 	CHECK( input.toggles == 2 && input.characterCount == 1 && input.characters[0] == 'a' );
 
+	// With F1 and '~' bound, F1 cannot produce a delayed '~' of its own.
+	reset( &input );
+	IN_ConsoleCompositionKeyDown( &input.composition, K_CONSOLE, 0 );
+	input.toggles++;
+	IN_ConsoleCompositionKeyUp( &input.composition );
+	IN_ConsoleCompositionKeyDown( &input.composition, K_SHIFT, 0 );
+	IN_ConsoleCompositionKeyDown( &input.composition, '`', 1 );
+	textEvent( &input, tilde, 1 );
+	CHECK( input.toggles == 2 && input.characterCount == 0 );
+
 	// Focus loss cancels a pending dead-key character.
 	reset( &input );
-	IN_ConsoleCompositionKeyDown( &input.composition, K_CONSOLE );
+	IN_ConsoleCompositionKeyDown( &input.composition, K_CONSOLE, 1 );
 	input.toggles++;
 	IN_ConsoleCompositionReset( &input.composition );
 	textEvent( &input, tilde, 1 );
