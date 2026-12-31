@@ -1365,6 +1365,7 @@ Event EV_Entity_GetRadnum
     "entity's radnum",
     EV_GETTER
 );
+extern Event EV_Entity_GetMapEntityNum;
 Event EV_Entity_SetRotatedBbox
 (
     "rotatedbbox",
@@ -1664,6 +1665,7 @@ CLASS_DECLARATION(SimpleEntity, Entity, NULL) {
     {&EV_GetClassname,                 &Entity::EventGetClassname        },
     {&EV_Entity_SetRadnum,             &Entity::EventSetRadnum           },
     {&EV_Entity_GetRadnum,             &Entity::EventGetRadnum           },
+    {&EV_Entity_GetMapEntityNum,       &Entity::EventGetMapEntityNum     },
     {&EV_Entity_SetRotatedBbox,        &Entity::EventSetRotatedBbox      },
     {&EV_Entity_GetRotatedBbox,        &Entity::EventGetRotatedBbox      },
     {&EV_Entity_SinglePlayerCommand,   &Entity::EventSinglePlayerCommand },
@@ -1697,6 +1699,7 @@ Entity::Entity()
     client = edict->client;
     entnum = edict->s.number;
     radnum = -1;
+    mapEntityNum = -1;
 
     entflags |= ECF_ENTITY;
 
@@ -6185,6 +6188,11 @@ void Entity::EventSetRadnum(Event *ev)
 void Entity::EventGetRadnum(Event *ev)
 {
     ev->AddInteger(radnum);
+}
+
+void Entity::EventGetMapEntityNum(Event *ev)
+{
+    ev->AddInteger(mapEntityNum);
 }
 
 void Entity::EventSetRotatedBbox(Event *ev)

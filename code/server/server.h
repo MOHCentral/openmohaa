@@ -27,7 +27,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/qcommon.h"
 #include "../fgame/bg_public.h"
 #include "../fgame/g_public.h"
+#include "sv_ban_wildcard.h"
 #include "sv_namefilter.h"
+#include "sv_pingkick.h"
 #ifndef DEDICATED
 #  include "../client/snd_local.h"
 #endif
@@ -109,6 +111,7 @@ typedef struct {
 	float			frameTime;
 	struct cmodel_s	*models[MAX_MODELS];
 	char			*configstrings[MAX_CONFIGSTRINGS];
+	qboolean		soundOverflowWarned;
 	svEntity_t		svEntities[MAX_GENTITIES];
 
 	int				farplane;
@@ -206,6 +209,7 @@ typedef struct client_s {
 	int				timeoutCount;		// must timeout a few frames in a row so debugging doesn't break
 	clientSnapshot_t	frames[PACKET_BACKUP];	// updates can be delta'd from here
 	int				ping;
+	pingKickState_t	pingKick;
 	int				rate;				// bytes / second
 	int				snapshotMsec;		// requests a snapshot every snapshotMsec unless rate choked
 	int				pureAuthentic;
@@ -343,18 +347,6 @@ typedef struct {
 	netprofclient_t netprofile;
 } serverStatic_t;
 
-#define SERVER_MAXBANS	1024
-#define MAX_REASON_LENGTH 128
-
-// Structure for managing bans
-typedef struct serverBan_s {
-	netadr_t ip;
-	// For a CIDR-Notation type suffix
-	int subnet;
-	qboolean isexception;
-	char reason[MAX_REASON_LENGTH];
-} serverBan_t;
-
 //=============================================================================
 
 extern	serverStatic_t	svs;				// persistant server info across maps
@@ -373,6 +365,8 @@ extern	cvar_t	*sv_privateClients;
 extern	cvar_t	*sv_hostname;
 extern	cvar_t	*sv_master[MAX_MASTER_SERVERS];
 extern	cvar_t	*sv_reconnectlimit;
+extern	cvar_t	*sv_maxconnperip;
+extern	cvar_t	*sv_remotetoolip;
 extern	cvar_t	*sv_showloss;
 extern	cvar_t	*sv_padPackets;
 extern	cvar_t	*sv_killserver;
@@ -408,9 +402,6 @@ extern	cvar_t	*sv_strictAuth;
 extern	cvar_t	*sv_banFile;
 
 extern  cvar_t  *sv_logContext;
-
-extern	serverBan_t serverBans[SERVER_MAXBANS];
-extern	int serverBansCount;
 
 #ifdef USE_VOIP
 extern	cvar_t	*sv_voip;
@@ -490,11 +481,15 @@ void SV_Savegame_f( void );
 void SV_Autosavegame_f( void );
 
 //
-// sv_init.c
+// sv_save_time.c
 //
 void SV_ClearSvsTimeFixups( void );
 void SV_FinishSvsTimeFixups( void );
 void SV_AddSvsTimeFixup( int *piTime );
+
+//
+// sv_init.c
+//
 void SV_SetConfigstring( int index, const char *val );
 char *SV_GetConfigstring( int index );
 int SV_FindIndex( const char *name, int start, int max, qboolean create );

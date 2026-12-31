@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../corepp/class.h"
 #include "../corepp/listener.h"
 #include "scriptvm.h"
+#include "reborn_scripting.h"
 #include "../corepp/con_timer.h"
 
 #define MAX_COMMANDS       20
@@ -156,21 +157,6 @@ extern Event EV_ScriptThread_CancelWaiting;
 extern con_set<str, ScriptThreadLabel> m_scriptCmds;
 extern ScriptMaster                    Director;
 
-typedef enum scriptedEvType_e {
-    SE_DEFAULT,
-    SE_CONNECTED,
-    SE_DISCONNECTED,
-    SE_SPAWN,
-    SE_DAMAGE,
-    SE_KILL,
-    SE_KEYPRESS,
-    SE_INTERMISSION,
-    SE_SERVERCOMMAND,
-    SE_CHANGETEAM,
-    SE_MAX
-
-} scriptedEvType_t;
-
 class ScriptEvent : public Class
 {
 public:
@@ -204,4 +190,5 @@ inline void ScriptEvent::Trigger(Event *ev)
     delete ev;
 }
 
-extern ScriptEvent scriptedEvents[];
+extern ScriptEvent scriptedEvents[SE_MAX];
+void UpdateScriptEventCvar(scriptedEvType_t type);

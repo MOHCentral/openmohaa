@@ -66,9 +66,18 @@ A new variable, `sv_netoptimize`, enables a feature that optimizes network bandw
 
 This option exists since **Medal of Honor: Allied Assault Breakthrough** 2.30, however it was improved in OpenMoHAA: sounds like footsteps will be sent so players don't get confused.
 
+### Per-IP connection and request limits
+
+Both settings are optional and take effect without restarting the server.
+
+- `set sv_maxconnperip 2` allows two player slots per public IP address. Players behind the same NAT share the limit. Disconnecting players count until their slots are free. Reconnecting to an existing slot still works. Bots, loopback and LAN clients are exempt. The default `0` and negative values disable the limit.
+- `set sv_remotetoolip "192.0.2.10, 2001:db8::10"` exempts trusted tools from the per-IP request limit for status, info, challenge and RCon requests. Separate IPv4 or IPv6 addresses with commas or spaces. Use bare addresses without ports, scope IDs or subnet prefixes. Invalid entries are ignored. The default `""` clears all exemptions.
+
+The tool list leaves the player slot limit, global outbound limits, RCon password checks and failed-password throttling in place.
+
 ### Managing bans
 
-Thanks to the [ioquake3](https://ioquake3.org/) project, IP bans are supported. Bans are saved in `serverbans.dat` by default, (modifiable with `sv_banFile` varaiable):
+IP bans use the [ioquake3](https://ioquake3.org/) ban system. The server saves all bans and exceptions to `serverbans.dat` by default. Use `sv_banFile` to change the filename.
 
 |Name       |Parameters                                      |Description
 |-----------|------------------------------------------------|-----------
@@ -79,6 +88,14 @@ Thanks to the [ioquake3](https://ioquake3.org/) project, IP bans are supported. 
 |bandel     |ip[*/subnet*] \| num                            |Unbans an IP address or a subnet, the entry number can be specified as an alternative
 |exceptdel  |ip[*/subnet*] \| num                            |Removes a ban exception
 |flushbans  |                                                |Removes all bans
+|banip      |address                                         |Bans an IP address, CIDR range or IPv4 wildcard pattern
+|banipr     |address reason                                  |Bans the address and shows the reason on disconnect and reconnect
+|banid      |clientnum                                       |Bans the IP address of the player in this slot
+|banidr     |clientnum reason                                |Bans the player's IP address with a reason, even if the reason is numeric
+|unbanip    |address                                         |Removes only a ban covering exactly the specified range
+|listips    |[page]                                          |Lists bans without exceptions. Specify page 1–20 for up to 52 bans per page
+
+The [Reborn commands](https://www.mohreborn.com/features/server-admin/banning-kicking-players/) use the same list as `banaddr`. Use `*` in place of any whole IPv4 octet, including in `exceptaddr`, `bandel` and `exceptdel`. A pattern cannot include a CIDR suffix. The pattern `*.*.*.*` matches all IPv4 addresses. Exceptions take priority for both connected players and new connections.
 
 Examples:
 
@@ -86,7 +103,8 @@ Examples:
 - `banaddr 192.168.1.0/24` bans all **192.168.1.x** IP addresses (in the range **192.168.1.0**-**192.168.1.255**).
 - `banaddr 2` bans the IP address of the client **#2**.
 - `banaddr 4 24` bans the subnet of client **#4** - i.e if client .**#4** has IP **192.168.8.4**, then it bans all IPs ranging from **192.168.8.0**-**192.168.8.255**.
-- `exceptaddr 3` ads the IP of client **#3** as an exception.
+- `banipr 10.*.40.15 "Server rules"` bans addresses such as `10.2.40.15` and `10.255.40.15`. Use `unbanip 10.*.40.15` to remove that entry.
+- `exceptaddr 3` adds the IP of client **#3** as an exception.
 - `bandel 192.168.8.4` unbans **192.168.8.4**.
 - `bandel 192.168.1.0/24` unbans the entire **192.168.1.0** subnet (IP ranging from **192.168.1.0**-**192.168.1.255**).
 
@@ -125,6 +143,12 @@ and local console history may retain it. The server removes the field before
 passing userinfo to the game or other players.
 
 ## Game settings
+
+### Crosshair size
+
+Crosshair artwork is drawn at its native size by default. To use a fixed size regardless of the texture dimensions, set `cg_crosshair_size` to the desired longest edge in HUD units (4–128). The crosshair remains centered and keeps the artwork's aspect ratio. For example, `set cg_crosshair_size 24` gives normal and friendly crosshairs the same longest edge.
+
+`cg_crosshair_friend_size` can override the friendly crosshair separately. Its default of `-1` follows `cg_crosshair_size`. A value of `0` uses the friendly artwork's native size. These settings are saved and do not change `ui_crosshair`, which still controls visibility.
 
 ### Chat
 

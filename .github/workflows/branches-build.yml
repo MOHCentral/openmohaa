@@ -61,6 +61,12 @@ jobs:
       RELEASE_NAME: ${{github.event.repository.name}}-dev-${{matrix.target_os}}
 
     steps:
+    - uses: actions/checkout@v4
+      if: startsWith(matrix.target_os, 'linux-') || startsWith(matrix.target_os, 'macos-')
+      with:
+        persist-credentials: false
+        sparse-checkout: .github/scripts
+
     - uses: actions/download-artifact@v4
       with:
         name: 'out-${{matrix.target_os}}'
@@ -68,7 +74,17 @@ jobs:
 
     - name: Zip
       working-directory: '${{github.workspace}}/${{matrix.target_os}}'
-      run: zip -9 -r "../${{env.RELEASE_NAME}}.zip" ./
+      env:
+        TARGET_OS: ${{ matrix.target_os }}
+      run: |
+        case "$TARGET_OS" in
+          linux-*|macos-*)
+            bash "$GITHUB_WORKSPACE/.github/scripts/package-unix-release.sh" "../${RELEASE_NAME}.zip"
+            ;;
+          *)
+            zip -9 -r "../${RELEASE_NAME}.zip" ./
+            ;;
+        esac
 
     - name: Release
       uses: softprops/action-gh-release@v2.3.2

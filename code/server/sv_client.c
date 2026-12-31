@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // sv_client.c -- server code for dealing with clients
 
 #include "server.h"
+#include "sv_netlimit.h"
 #include "../gamespy/sv_gamespy.h"
 #include "../qcommon/bg_compat.h"
 
@@ -193,50 +194,6 @@ void SV_AuthorizeIpPacket( netadr_t from ) {
 
 /*
 ==================
-SV_IsBanned
-
-Check whether a certain address is banned
-Returns the reason string if available
-==================
-*/
-
-static qboolean SV_IsBanned(netadr_t *from, qboolean isexception, char *reason, int reason_size)
-{
-	int index;
-	serverBan_t *curban;
-	
-	if(reason && reason_size > 0) {
-		reason[0] = '\0';
-	}
-	
-	if(!isexception)
-	{
-		// If this is a query for a ban, first check whether the client is excepted
-		if(SV_IsBanned(from, qtrue, NULL, 0))
-			return qfalse;
-	}
-	
-	for(index = 0; index < serverBansCount; index++)
-	{
-		curban = &serverBans[index];
-		
-		if(curban->isexception == isexception)
-		{
-			if(NET_CompareBaseAdrMask(curban->ip, *from, curban->subnet)) {
-				// Copy the ban reason if available and a buffer was provided
-				if(reason && reason_size > 0 && curban->reason[0]) {
-					Q_strncpyz(reason, curban->reason, reason_size);
-				}
-				return qtrue;
-			}
-		}
-	}
-	
-	return qfalse;
-}
-
-/*
-==================
 FindChallenge
 
 Find or create challenge, from the specified ip address
@@ -381,7 +338,7 @@ void SV_DirectConnect( netadr_t from ) {
 	qboolean	compat = qfalse;
 #endif
 	challenge_t* ch;
-	char        banReason[MAX_REASON_LENGTH];
+	const serverBan_t *ban;
 
 	denied = SV_NameFilterCheck(Cmd_Argv(1), NULL);
 	if (denied) {
@@ -392,11 +349,12 @@ void SV_DirectConnect( netadr_t from ) {
 	Com_DPrintf("SVC_DirectConnect ()\n");
 	
 	// Check whether this client is banned.
-	if(SV_IsBanned(&from, qfalse, banReason, sizeof(banReason)))
+	ban = SV_FindBan(&from);
+	if (ban)
 	{
-		if(banReason[0]) {
-			SV_NET_OutOfBandPrint( &svs.netprofile, from, "droperror\nYou are banned from this server.\nReason: %s\n", banReason);
-            Com_DPrintf("    rejected connect due to banned IP for reason: %s\n", banReason);
+		if(ban->reason[0]) {
+			SV_NET_OutOfBandPrint( &svs.netprofile, from, "droperror\nYou are banned from this server.\nReason: %s\n", ban->reason);
+            Com_DPrintf("    rejected connect due to banned IP for reason: %s\n", ban->reason);
 		} else {
 			SV_NET_OutOfBandPrint( &svs.netprofile, from, "droperror\nYou are banned from this server.\n");
             Com_DPrintf("    rejected connect due to banned IP (reason unspecified)\n");
@@ -448,23 +406,13 @@ void SV_DirectConnect( netadr_t from ) {
 	challenge = atoi( Info_ValueForKey( userinfo, "challenge" ) );
 	qport = atoi( Info_ValueForKey( userinfo, "qport" ) );
 
-	// quick reject
-	for (i=0,cl=svs.clients ; i < svs.iNumClients ; i++,cl++) {
-		if ( cl->state == CS_FREE ) {
-			continue;
-		}
-		if ( NET_CompareBaseAdr( from, cl->netchan.remoteAddress )
-			&& ( cl->netchan.qport == qport 
-			|| from.port == cl->netchan.remoteAddress.port ) ) {
-			if (( svs.time - cl->lastConnectTime) 
-				< (sv_reconnectlimit->integer * 1000)) {
-				Com_DPrintf ("%s:reconnect rejected : too soon\n", NET_AdrToString (from));
-				return;
-			}
-			break;
-		}
+	// Changed in OPM: keep the reconnect slot for reuse after challenge validation.
+	newcl = SV_FindReconnectClient( from, qport );
+	if ( newcl && svs.time - newcl->lastConnectTime < sv_reconnectlimit->integer * 1000 ) {
+		Com_DPrintf ("%s:reconnect rejected : too soon\n", NET_AdrToString (from));
+		return;
 	}
-	
+
 	// don't let "ip" overflow userinfo string
 	if ( NET_IsLocalAddress (from) )
 		ip = "localhost";
@@ -530,28 +478,15 @@ void SV_DirectConnect( netadr_t from ) {
 		challengeptr->connected = qtrue;
 	}
 
-	newcl = &temp;
-	Com_Memset (newcl, 0, sizeof(client_t));
+	if ( newcl ) {
+		Com_Printf ("%s:reconnect\n", NET_AdrToString (from));
+		goto gotnewcl;
+	}
 
-	// if there is already a slot for this ip, reuse it
-	for (i=0,cl=svs.clients ; i < svs.iNumClients ; i++,cl++) {
-		if ( cl->state == CS_FREE ) {
-			continue;
-		}
-		if ( NET_CompareBaseAdr( from, cl->netchan.remoteAddress )
-			&& ( cl->netchan.qport == qport 
-			|| from.port == cl->netchan.remoteAddress.port ) ) {
-			Com_Printf ("%s:reconnect\n", NET_AdrToString (from));
-			newcl = cl;
-
-			// this doesn't work because it nukes the players userinfo
-
-//			// disconnect the client from the game first so any flags the
-//			// player might have are dropped
-//			VM_Call( gvm, GAME_CLIENT_DISCONNECT, newcl - svs.clients );
-			//
-			goto gotnewcl;
-		}
+	// Added in OPM: only new slots are subject to the per-IP cap.
+	if ( SV_ConnectionLimitReached( from ) ) {
+		SV_NET_OutOfBandPrint( &svs.netprofile, from, "droperror\nToo many connections from your IP address.\n" );
+		return;
 	}
 
 	// find a client slot
@@ -616,6 +551,7 @@ gotnewcl:
 	// build a new connection
 	// accept the new client
 	// this is the only place a client_t is ever initialized
+	Com_Memset( &temp, 0, sizeof(temp) );
 	*newcl = temp;
 	clientNum = newcl - svs.clients;
 	ent = SV_GentityNum( clientNum );
@@ -730,6 +666,7 @@ void SV_FreeClient(client_t *client)
 #endif
 
 	SV_Netchan_FreeQueue(client);
+	SV_ResetPingKick( client );
 	SV_CloseDownload(client);
 }
 
@@ -917,6 +854,7 @@ void SV_ClientEnterWorld( client_t *client, usercmd_t *cmd ) {
 
 	Com_DPrintf( "Going from CS_PRIMED to CS_ACTIVE for %s\n", client->name );
 	client->state = CS_ACTIVE;
+	SV_ResetPingKick( client );
 
 	// resend all configstrings using the cs commands since these are
 	// no longer sent when the client is CS_PRIMED

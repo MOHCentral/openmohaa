@@ -54,6 +54,35 @@ This sets the elapsed time at which the game ends, the winner being the player w
 
 In round and objective matches, this is the maximum time at which a player can join a team without being put in spectator. Defaults to `30`.
 
+### Player voting
+
+`g_allowvote` enables voting by default. Set it to `0` to disable voting, including the Spearhead and Breakthrough menus.
+
+`g_votetimeout` sets the duration in minutes when a vote starts. It defaults to `0.5` (30 seconds) and accepts values from `0.1` to `5`. A passed vote runs three seconds later. Players must wait for that command to run before calling another vote.
+
+Set `g_voteprogress 1` to show the proposal, yes and no counts, percentages of eligible players, and seconds remaining. The server also shows this information automatically when either whitelist exists or the duration differs from 30 seconds. Updates appear when the tally changes and every five seconds.
+
+The server reads two optional files from the game search path when a map loads. Use one entry per line. Matching ignores case and `//` starts a comment. An empty file allows no entries.
+
+- `allowedvotes.cfg` limits text votes to the listed commands. Without the file, the commands are `restart`, `nextmap`, `map`, `g_gametype`, `fraglimit`, `timelimit`, `kick`, and `clientkick`. You can also enable `gamemap` by listing it explicitly. Unknown commands are ignored.
+- `allowedmaps.cfg` limits map names for `map`, `gamemap`, and `nextmap`. Without it, any valid map name is accepted. Use names such as `dm/mohdm1` without `maps/` or `.bsp`. Players can use `allowedmaps` and `allowedmaps 2` to browse the list.
+
+For example, to allow only map changes and time limits through text votes, put the following in `allowedvotes.cfg`.
+
+```text
+map
+timelimit
+```
+
+To limit those map changes to two maps, put the following in `allowedmaps.cfg`.
+
+```text
+dm/mohdm1
+dm/mohdm2
+```
+
+Players can then use `callvote map dm/mohdm2`, `vote yes`, and `vote no`. Numbered Spearhead and Breakthrough menu options remain independent. Configure those separately in `callvote.cfg`.
+
 ### `g_door_reopen_blocked`
 
 Automatically reopens the door from the opposite side when blocked. Defaults to `1`.
@@ -173,6 +202,23 @@ The name that appears on the server browser. Defaults to `Nameless OpenMoHAA Bat
 ### `sv_keywords`
 
 Keywords, only relevant for server browsing software that handle this value. Not useful for the game client. By default, no keyword is set.
+
+### `sv_kickping`
+
+In-game ping limit in milliseconds. The default `0` disables automatic kicks, as does any
+negative value. For example, `set sv_kickping 200` kicks a remote player whose average
+ping stays above 200 ms for the required number of samples. A ping at or below the limit
+or a lack of acknowledged snapshots clears the count. Bots, loopback and LAN clients are exempt.
+
+### `sv_kickping_grace`
+
+Seconds to wait after a player becomes active on each map before taking the first sample.
+Defaults to `15`. Set to `0` for immediate sampling. Negative values count as zero.
+
+### `sv_kickping_samples`
+
+Consecutive high-ping samples required for a kick. Defaults to `10`, with a minimum of `1`.
+The server takes at most one sample per second, independently of `sv_fps`.
 
 ### `sv_maplist`
 

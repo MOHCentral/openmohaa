@@ -1,0 +1,5 @@
+add_executable(test_anti_stwh ${CMAKE_SOURCE_DIR}/tests/test_anti_stwh.cpp)
+target_compile_features(test_anti_stwh PRIVATE cxx_std_17)
+target_include_directories(test_anti_stwh PRIVATE ${SOURCE_DIR}/fgame)
+add_test(NAME test_anti_stwh COMMAND test_anti_stwh)
+set_tests_properties(test_anti_stwh PROPERTIES TIMEOUT 15)
