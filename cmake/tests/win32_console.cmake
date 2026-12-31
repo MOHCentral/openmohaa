@@ -9,7 +9,6 @@ endif()
 
 add_executable(test_win32_console
     ${CMAKE_SOURCE_DIR}/tests/test_win32_console.c
-    ${SOURCE_DIR}/sys/con_win32.c
     ${SOURCE_DIR}/qcommon/q_math.c
     ${SOURCE_DIR}/qcommon/q_shared.c
 )

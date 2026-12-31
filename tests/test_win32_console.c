@@ -4,8 +4,12 @@
 #include <io.h>
 #include <windows.h>
 
+// Exercise the private control handler directly when Wine cannot deliver Break.
+#include "../code/sys/con_win32.c"
+
 static DWORD mainThread;
-static qboolean controlEventSent;
+static volatile LONG receivedEvent = -1;
+static DWORD expectedEvent = CTRL_C_EVENT;
 static qboolean quitTokenized;
 static HANDLE input;
 static HANDLE output;
@@ -13,9 +17,33 @@ static DWORD originalMode;
 static WORD originalAttributes;
 
 #define CONTROL_EVENT_ERROR 0x10000
+// A child can exit with status zero without running the engine's quit path.
+#define SHUTDOWN_VERIFIED 0x20001
 
 // The parent reports this line number even when the child has no usable stderr.
 #define CHECK(condition) do { if (!(condition)) ExitProcess(__LINE__); } while (0)
+
+static BOOL RunningUnderWine(void)
+{
+    return GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != NULL;
+}
+
+// Registered last, so the real handler gets the event after this observer.
+static BOOL WINAPI ObserveEvent(DWORD event)
+{
+    CHECK(GetCurrentThreadId() != mainThread);
+    InterlockedExchange(&receivedEvent, (LONG)event);
+    return FALSE;
+}
+
+static DWORD WINAPI DeliverBreak(void *unused)
+{
+    (void)unused;
+    ObserveEvent(CTRL_BREAK_EVENT);
+    CHECK(CON_CtrlHandler(CTRL_BREAK_EVENT));
+    CHECK(!CON_CtrlHandler(CTRL_BREAK_EVENT));
+    return 0;
+}
 
 void QDECL Com_Printf(const char *format, ...)
 {
@@ -40,7 +68,7 @@ void Sys_SigHandler(int signal)
 void Cmd_TokenizeString(const char *text)
 {
     CHECK(GetCurrentThreadId() == mainThread);
-    CHECK(controlEventSent);
+    CHECK(InterlockedCompareExchange(&receivedEvent, -1, -1) == (LONG)expectedEvent);
     CHECK(!quitTokenized && text != NULL && text[0] == '\0');
     quitTokenized = qtrue;
 }
@@ -70,7 +98,7 @@ void Com_Quit_f(void)
         CHECK(GetConsoleScreenBufferInfo(output, &info) && info.wAttributes == originalAttributes);
     }
 
-    exit(EXIT_SUCCESS);
+    exit(SHUTDOWN_VERIFIED);
 }
 
 static void TestConsoleInput(void)
@@ -214,7 +242,6 @@ static void TestMissingHandles(void)
 static void RunChild(const char *test)
 {
     DWORD processIds[2];
-    DWORD event = CTRL_C_EVENT;
 
     mainThread = GetCurrentThreadId();
     // Group zero broadcasts to the attached console. Require this private
@@ -225,7 +252,7 @@ static void RunChild(const char *test)
     if (strcmp(test, "console") == 0 || strcmp(test, "break") == 0) {
         TestConsoleInput();
         if (strcmp(test, "break") == 0) {
-            event = CTRL_BREAK_EVENT;
+            expectedEvent = CTRL_BREAK_EVENT;
         }
     } else if (strcmp(test, "redirected") == 0) {
         TestRedirectedHandles();
@@ -236,9 +263,17 @@ static void RunChild(const char *test)
 
     CHECK(CON_HasCtrlHandler());
     Sys_InitSignalHandlers();
-    controlEventSent = qtrue;
-    if (!GenerateConsoleCtrlEvent(event, 0)) {
-        ExitProcess(CONTROL_EVENT_ERROR + GetLastError());
+    if (expectedEvent == CTRL_BREAK_EVENT && RunningUnderWine()) {
+        // Wine 8 rejects Break and later versions can terminate the child
+        // without dispatching it. Keep the real handler on a separate thread.
+        HANDLE worker = CreateThread(NULL, 0, DeliverBreak, NULL, 0, NULL);
+        CHECK(worker && WaitForSingleObject(worker, 5000) == WAIT_OBJECT_0);
+        CloseHandle(worker);
+    } else {
+        CHECK(SetConsoleCtrlHandler(ObserveEvent, TRUE));
+        if (!GenerateConsoleCtrlEvent(expectedEvent, 0)) {
+            ExitProcess(CONTROL_EVENT_ERROR + GetLastError());
+        }
     }
     for (;;) {
         CON_Input();
@@ -254,6 +289,7 @@ int main(int argc, char **argv)
     PROCESS_INFORMATION process;
     DWORD length;
     DWORD status = EXIT_FAILURE;
+    DWORD flags = CREATE_NEW_CONSOLE;
 
     if (argc == 3 && strcmp(argv[1], "child") == 0) {
         RunChild(argv[2]);
@@ -269,7 +305,14 @@ int main(int argc, char **argv)
     startup.cb = sizeof(startup);
     startup.dwFlags = STARTF_USESHOWWINDOW;
     startup.wShowWindow = SW_HIDE;
-    if (!CreateProcessW(executable, commandLine, NULL, NULL, FALSE, CREATE_NEW_CONSOLE,
+    if (RunningUnderWine()) {
+        // Use Wine's headless console host. Its GUI host can block SetConsoleMode.
+        flags = CREATE_NO_WINDOW;
+        if (strcmp(argv[1], "break") == 0) {
+            fprintf(stderr, "Wine: testing Ctrl+Break through the engine handler on a worker thread.\n");
+        }
+    }
+    if (!CreateProcessW(executable, commandLine, NULL, NULL, FALSE, flags,
                         NULL, NULL, &startup, &process)) {
         fprintf(stderr, "%s: CreateProcess failed (%lu)\n", argv[1], GetLastError());
         return EXIT_FAILURE;
@@ -281,7 +324,9 @@ int main(int argc, char **argv)
             status = EXIT_FAILURE;
         } else if (status >= CONTROL_EVENT_ERROR && status < 2 * CONTROL_EVENT_ERROR) {
             fprintf(stderr, "%s: GenerateConsoleCtrlEvent failed (%lu)\n", argv[1], status - CONTROL_EVENT_ERROR);
-        } else if (status != EXIT_SUCCESS) {
+        } else if (status == EXIT_SUCCESS) {
+            fprintf(stderr, "%s: child exited before verifying shutdown\n", argv[1]);
+        } else if (status != SHUTDOWN_VERIFIED) {
             fprintf(stderr, "%s: child failed with code %lu (0x%08lx). "
                     "Small codes identify a line in test_win32_console.c.\n", argv[1], status, status);
         }
@@ -292,5 +337,5 @@ int main(int argc, char **argv)
 
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
-    return status == EXIT_SUCCESS ? EXIT_SUCCESS : EXIT_FAILURE;
+    return status == SHUTDOWN_VERIFIED ? EXIT_SUCCESS : EXIT_FAILURE;
 }
