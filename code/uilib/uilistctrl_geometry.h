@@ -13,6 +13,15 @@ inline int UIListCtrlRowHeight(int fontHeight, float scaleY)
     return static_cast<int>(fontHeight + 2.0f * UI_LISTCTRL_PADDING * scaleY + 0.5f);
 }
 
+inline int UIListCtrlFitPadding(int spare, int count, int padding)
+{
+    if (count <= 0) {
+        return padding;
+    }
+    const int available = spare > 0 ? spare / count : 0;
+    return available < padding ? available : padding;
+}
+
 inline UIRect2D UIListCtrlTextRect(const UIRect2D& cell, float scaleX)
 {
     const float wanted = UI_LISTCTRL_PADDING * scaleX;

@@ -29,6 +29,11 @@ int main()
         }
     }
 
+    // A scoreboard has no scrollbar. All players must still fit before adding space.
+    CHECK(UIListCtrlFitPadding(384 - 32 * 12, 32, 4) == 0);
+    CHECK(UIListCtrlFitPadding(384 - 28 * 12, 28, 4) == 1);
+    CHECK(UIListCtrlFitPadding(384 - 20 * 12, 20, 4) == 4);
+    CHECK(UIListCtrlFitPadding(384, 0, 4) == 4);
     CHECK(UIListCtrlRowHeight(12, 1.0f) == 16);
     CHECK(UIListCtrlRowHeight(20, 1.0f) == 24);
     CHECK(UIListCtrlRowHeight(18, 1.5f) == 24);

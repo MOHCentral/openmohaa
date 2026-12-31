@@ -137,10 +137,30 @@ int UIListCtrl::getHeaderHeight(void)
     return UIListCtrlRowHeight(0, getVirtualScale()[1]);
 }
 
-int UIListCtrl::getItemHeight(int item)
+int UIListCtrl::getItemPadding()
+{
+    const int padding = UIListCtrlRowHeight(0, getVirtualScale()[1]);
+    const int count = m_itemlist.NumObjects();
+    if (m_bUseVertScroll || !count) {
+        return padding;
+    }
+
+    // The scoreboard has no scrollbar. Spend only the space left after
+    // accounting for all of its player and team fonts on vertical padding.
+    int spare = (int)m_frame.size.height - getHeaderHeight();
+    for (int item = 1; item <= count; ++item) {
+        spare -= getItemHeight(item, 0);
+        if (spare <= 0) {
+            return 0;
+        }
+    }
+    return UIListCtrlFitPadding(spare, count, padding);
+}
+
+int UIListCtrl::getItemHeight(int item, int padding)
 {
     UIFont *font = m_itemlist.ObjectAt(item)->IsHeaderEntry() && m_headerfont ? m_headerfont : m_font;
-    return UIListCtrlRowHeight(font->getHeight(getVirtualScale()), getVirtualScale()[1]);
+    return font->getHeight(getVirtualScale()) + padding;
 }
 
 void UIListCtrl::MousePressed(Event *ev)
@@ -182,8 +202,9 @@ void UIListCtrl::MousePressed(Event *ev)
         }
     } else {
         const int first = m_vertscroll ? m_vertscroll->getTopItem() + 1 : 1;
-        TrySelectItem(UIListCtrlItemAtY(p.y, getHeaderHeight(), first, m_itemlist.NumObjects(), [this](int item) {
-            return getItemHeight(item);
+        const int padding = getItemPadding();
+        TrySelectItem(UIListCtrlItemAtY(p.y, getHeaderHeight(), first, m_itemlist.NumObjects(), [this, padding](int item) {
+            return getItemHeight(item, padding);
         }));
 
         if (m_clickState.time + 500 > uid.time && m_currentItem == m_clickState.selected
@@ -347,6 +368,7 @@ void UIListCtrl::DrawContent(void)
     selText.a   = m_local_alpha;
     backColor.a = m_local_alpha;
     textColor.a = m_local_alpha;
+    const int padding = getItemPadding();
     top         = getHeaderHeight();
     if (m_vertscroll) {
         item = m_vertscroll->getTopItem() + 1;
@@ -377,7 +399,7 @@ void UIListCtrl::DrawContent(void)
         } else {
             pFont = m_font;
         }
-        iItemHeight = getItemHeight(item);
+        iItemHeight = getItemHeight(item, padding);
 
         pFont->setColor(*itemText);
         for (col = 1; col <= m_columnlist.NumObjects(); col++) {
