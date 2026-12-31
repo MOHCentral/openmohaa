@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
 #include "sys_local.h"
+#include "con_stream.h"
 #include "../qcommon/admin_credentials.h"
 #include "windows.h"
 #include <stdio.h>
@@ -48,16 +49,28 @@ static int qconsole_linelen = 0;
 static qboolean qconsole_drawinput = qtrue;
 static int qconsole_cursor;
 
-static HANDLE qconsole_hout;
-static HANDLE qconsole_hin;
-static qboolean qconsole_hin_is_console = qfalse;
-static qboolean qconsole_hout_is_console = qfalse;
+static HANDLE qconsole_hout = INVALID_HANDLE_VALUE;
+static HANDLE qconsole_hin = INVALID_HANDLE_VALUE;
+static qboolean qconsole_hin_valid = qfalse;
+static qboolean qconsole_hout_valid = qfalse;
 static qboolean qconsole_orig_cursorinfo_valid = qfalse;
-static qboolean qconsole_stdin_pipe = qfalse;
-static qboolean qconsole_stdin_disk = qfalse;
-static qboolean qconsole_pipe_discard = qfalse;
-static char qconsole_pipe_buf[ MAX_EDIT_LINE * 4 ];
-static int qconsole_pipe_len = 0;
+static qboolean qconsole_attrib_valid = qfalse;
+static DWORD qconsole_stdin_type;
+static conStream_t qconsole_stream;
+static qboolean qconsole_ctrl_handler_installed = qfalse;
+
+enum { CON_RUNNING, CON_QUIT_PENDING, CON_QUITTING };
+static volatile LONG qconsole_shutdown_state = CON_RUNNING;
+
+qboolean CON_HasCtrlHandler( void )
+{
+	return qconsole_ctrl_handler_installed;
+}
+
+static qboolean CON_IsValidHandle( HANDLE handle )
+{
+	return handle != NULL && handle != INVALID_HANDLE_VALUE;
+}
 
 /*
 ==================
@@ -95,17 +108,38 @@ static WORD CON_ColorCharToAttrib( char color ) {
 ==================
 CON_CtrlHandler
 
-The Windows Console doesn't use signals for terminating the application
-with Ctrl-C, logging off, window closing, etc.  Instead it uses a special
-handler routine.  Fortunately, the values for Ctrl signals don't seem to
-overlap with true signal codes that Windows provides, so calling
-Sys_SigHandler() with those numbers should be safe for generating unique
-shutdown messages.
+Windows invokes the console control handler on a separate thread and uses
+CTRL_* event codes that do not match CRT signal numbers (for example,
+CTRL_C_EVENT is 0 and CTRL_CLOSE_EVENT collides with SIGINT at 2). Signal the
+main thread to shut down gracefully instead of calling Sys_SigHandler() from
+the handler thread.
 ==================
 */
 static BOOL WINAPI CON_CtrlHandler( DWORD sig )
 {
-	Sys_SigHandler( sig );
+	LONG alreadyRequested;
+
+	switch( sig )
+	{
+		case CTRL_C_EVENT:
+		case CTRL_BREAK_EVENT:
+		case CTRL_CLOSE_EVENT:
+		case CTRL_LOGOFF_EVENT:
+		case CTRL_SHUTDOWN_EVENT:
+			break;
+		default:
+			return FALSE;
+	}
+
+	alreadyRequested = InterlockedCompareExchange( &qconsole_shutdown_state, CON_QUIT_PENDING, CON_RUNNING );
+	// Allow a second Ctrl-C/Ctrl-Break to force-terminate a hung process.
+	if( sig == CTRL_C_EVENT || sig == CTRL_BREAK_EVENT )
+		return alreadyRequested == CON_RUNNING;
+
+	// Windows terminates the process when this handler returns for these events.
+	// Give Sys_Exit time to finish all cleanup and exit the process itself.
+	Sleep( 5000 );
+
 	return TRUE;
 }
 
@@ -200,10 +234,11 @@ static void CON_Show( void )
 	SMALL_RECT writeArea = { 0, 0, 0, 0 };
 	COORD cursorPos;
 	int i;
+	int windowRight;
 	CHAR_INFO line[ MAX_EDIT_LINE ];
 	WORD attrib;
 
-	if( !qconsole_hout_is_console )
+	if( !qconsole_hout_valid )
 		return;
 
 	if( !GetConsoleScreenBufferInfo( qconsole_hout, &binfo ) )
@@ -213,10 +248,14 @@ static void CON_Show( void )
 	if( !qconsole_drawinput )
 		return;
 
+	windowRight = binfo.srWindow.Right;
+	if( windowRight <= 0 )
+		return;
+
 	writeArea.Left = 0;
 	writeArea.Top = binfo.dwCursorPosition.Y; 
 	writeArea.Bottom = binfo.dwCursorPosition.Y; 
-	writeArea.Right = MAX_EDIT_LINE;
+	writeArea.Right = MAX_EDIT_LINE - 1;
 
 	// set color to white
 	attrib = CON_ColorCharToAttrib( COLOR_WHITE );
@@ -237,10 +276,15 @@ static void CON_Show( void )
 		line[ i ].Attributes = attrib;
 	}
 
-	if( qconsole_linelen > binfo.srWindow.Right )
+	if( qconsole_linelen > windowRight )
 	{
-		WriteConsoleOutput( qconsole_hout, 
-			line + (qconsole_linelen - binfo.srWindow.Right ),
+		int offset = qconsole_linelen - windowRight;
+		if( offset > MAX_EDIT_LINE - 1 )
+			offset = MAX_EDIT_LINE - 1;
+
+		writeSize.X = (SHORT)( MAX_EDIT_LINE - offset );
+		writeArea.Right = writeSize.X - 1;
+		WriteConsoleOutput( qconsole_hout, line + offset,
 			writeSize, writePos, &writeArea );
 	}
 	else
@@ -249,12 +293,12 @@ static void CON_Show( void )
 			writePos, &writeArea );
 	}
 
-	// set curor position
+	// set cursor position
 	cursorPos.Y = binfo.dwCursorPosition.Y;
 	cursorPos.X = qconsole_cursor < qconsole_linelen
 					? qconsole_cursor
-					: qconsole_linelen > binfo.srWindow.Right
-						? binfo.srWindow.Right
+					: qconsole_linelen > windowRight
+						? windowRight
 						: qconsole_linelen;
 
 	SetConsoleCursorPosition( qconsole_hout, cursorPos );
@@ -268,9 +312,6 @@ CON_Hide
 static void CON_Hide( void )
 {
 	int realLen;
-
-	if( !qconsole_hout_is_console )
-		return;
 
 	realLen = qconsole_linelen;
 
@@ -289,16 +330,37 @@ CON_Shutdown
 */
 void CON_Shutdown( void )
 {
-	if( qconsole_hout_is_console )
+	qconsole_stdin_type = FILE_TYPE_UNKNOWN;
+	memset( &qconsole_stream, 0, sizeof( qconsole_stream ) );
+
+	if( qconsole_ctrl_handler_installed )
 	{
-		CON_Hide( );
-		if( qconsole_orig_cursorinfo_valid )
-			SetConsoleCursorInfo( qconsole_hout, &qconsole_orig_cursorinfo );
-		SetConsoleTextAttribute( qconsole_hout, qconsole_attrib );
+		SetConsoleCtrlHandler( CON_CtrlHandler, FALSE );
+		qconsole_ctrl_handler_installed = qfalse;
 	}
-	if( qconsole_hin_is_console )
+
+	if( qconsole_hout_valid )
+		CON_Hide( );
+
+	if( qconsole_hin_valid )
 	{
 		SetConsoleMode( qconsole_hin, qconsole_orig_mode );
+		qconsole_hin_valid = qfalse;
+	}
+
+	if( qconsole_hout_valid )
+	{
+		if( qconsole_orig_cursorinfo_valid )
+		{
+			SetConsoleCursorInfo( qconsole_hout, &qconsole_orig_cursorinfo );
+			qconsole_orig_cursorinfo_valid = qfalse;
+		}
+		if( qconsole_attrib_valid )
+		{
+			SetConsoleTextAttribute( qconsole_hout, qconsole_attrib );
+			qconsole_attrib_valid = qfalse;
+		}
+		qconsole_hout_valid = qfalse;
 	}
 }
 
@@ -310,190 +372,82 @@ CON_Init
 void CON_Init( void )
 {
 	CONSOLE_SCREEN_BUFFER_INFO info;
-	DWORD outMode;
 	int i;
 
-	qconsole_hin_is_console = qfalse;
-	qconsole_hout_is_console = qfalse;
+	InterlockedExchange( &qconsole_shutdown_state, CON_RUNNING );
+
+	qconsole_hin_valid = qfalse;
+	qconsole_hout_valid = qfalse;
 	qconsole_orig_cursorinfo_valid = qfalse;
-	qconsole_stdin_pipe = qfalse;
-	qconsole_stdin_disk = qfalse;
-	qconsole_pipe_discard = qfalse;
-	qconsole_pipe_len = 0;
+	qconsole_attrib_valid = qfalse;
+
+	qconsole_stdin_type = FILE_TYPE_UNKNOWN;
+	memset( &qconsole_stream, 0, sizeof( qconsole_stream ) );
 
 	// initialize history
 	for( i = 0; i < QCONSOLE_HISTORY; i++ )
 		qconsole_history[ i ][ 0 ] = '\0';
 
 	// handle Ctrl-C or other console termination
-	SetConsoleCtrlHandler( CON_CtrlHandler, TRUE );
+	qconsole_ctrl_handler_installed =
+		SetConsoleCtrlHandler( CON_CtrlHandler, TRUE ) != FALSE;
 
 	qconsole_hin = GetStdHandle( STD_INPUT_HANDLE );
-	if( qconsole_hin != NULL && qconsole_hin != INVALID_HANDLE_VALUE )
+	if( CON_IsValidHandle( qconsole_hin ) &&
+		GetConsoleMode( qconsole_hin, &qconsole_orig_mode ) )
 	{
-		if( GetConsoleMode( qconsole_hin, &qconsole_orig_mode ) )
-		{
-			qconsole_hin_is_console = qtrue;
-			// allow mouse wheel scrolling
-			SetConsoleMode( qconsole_hin,
-				qconsole_orig_mode & ~ENABLE_MOUSE_INPUT );
-			FlushConsoleInputBuffer( qconsole_hin );
-		}
-		else
-		{
-			DWORD fileType = GetFileType( qconsole_hin );
-			if( fileType == FILE_TYPE_PIPE )
-				qconsole_stdin_pipe = qtrue;
-			else if( fileType == FILE_TYPE_DISK )
-				qconsole_stdin_disk = qtrue;
-		}
+		qconsole_hin_valid = qtrue;
+
+		// allow mouse wheel scrolling
+		SetConsoleMode( qconsole_hin,
+			qconsole_orig_mode & ~ENABLE_MOUSE_INPUT );
+
+		FlushConsoleInputBuffer( qconsole_hin );
+	}
+	else if( CON_IsValidHandle( qconsole_hin ) )
+	{
+		qconsole_stdin_type = GetFileType( qconsole_hin );
 	}
 
 	qconsole_hout = GetStdHandle( STD_OUTPUT_HANDLE );
-	if( qconsole_hout != NULL && qconsole_hout != INVALID_HANDLE_VALUE )
+	if( CON_IsValidHandle( qconsole_hout ) &&
+		GetConsoleScreenBufferInfo( qconsole_hout, &info ) )
 	{
-		if( GetConsoleMode( qconsole_hout, &outMode ) )
-		{
-			qconsole_hout_is_console = qtrue;
-			qconsole_orig_cursorinfo_valid = GetConsoleCursorInfo( qconsole_hout, &qconsole_orig_cursorinfo ) ? qtrue : qfalse;
-			if( GetConsoleScreenBufferInfo( qconsole_hout, &info ) )
-			{
-				qconsole_attrib = info.wAttributes;
-				qconsole_backgroundAttrib = qconsole_attrib & (BACKGROUND_BLUE|BACKGROUND_GREEN|BACKGROUND_RED|BACKGROUND_INTENSITY);
-			}
-			SetConsoleTitle(CLIENT_WINDOW_TITLE " Dedicated Server Console");
-			// set text color to white
-			SetConsoleTextAttribute( qconsole_hout, CON_ColorCharToAttrib( COLOR_WHITE ) );
-		}
+		qconsole_hout_valid = qtrue;
+		qconsole_attrib = info.wAttributes;
+		qconsole_backgroundAttrib = qconsole_attrib & (BACKGROUND_BLUE|BACKGROUND_GREEN|BACKGROUND_RED|BACKGROUND_INTENSITY);
+		qconsole_attrib_valid = qtrue;
+
+		qconsole_orig_cursorinfo_valid =
+			GetConsoleCursorInfo( qconsole_hout, &qconsole_orig_cursorinfo ) != FALSE;
+
+		SetConsoleTitle(CLIENT_WINDOW_TITLE " Dedicated Server Console");
+
+		// set text color to white
+		SetConsoleTextAttribute( qconsole_hout, CON_ColorCharToAttrib( COLOR_WHITE ) );
 	}
 }
 
-/*
-==================
-CON_PipeInput
-==================
-*/
-static char *CON_PipeInput( void )
+static int CON_ReadStdin( char *buffer, int size )
 {
-	int attemptedRead = 0;
+	DWORD count = 0;
 
-	for( ;; )
+	if( qconsole_stdin_type == FILE_TYPE_PIPE )
 	{
-		char *nl;
-		int lineLen;
-		int consume;
-
-		nl = (char *)memchr( qconsole_pipe_buf, '\n', (size_t)qconsole_pipe_len );
-		if( nl )
-		{
-			lineLen = (int)( nl - qconsole_pipe_buf );
-			consume = lineLen + 1;
-
-			if( qconsole_pipe_discard )
-			{
-				qconsole_pipe_len -= consume;
-				if( qconsole_pipe_len > 0 )
-					memmove( qconsole_pipe_buf, qconsole_pipe_buf + consume, (size_t)qconsole_pipe_len );
-				qconsole_pipe_discard = qfalse;
-				continue;
-			}
-
-			while( lineLen > 0 && qconsole_pipe_buf[ lineLen - 1 ] == '\r' )
-				lineLen--;
-
-			if( lineLen == 0 || lineLen >= MAX_EDIT_LINE )
-			{
-				qconsole_pipe_len -= consume;
-				if( qconsole_pipe_len > 0 )
-					memmove( qconsole_pipe_buf, qconsole_pipe_buf + consume, (size_t)qconsole_pipe_len );
-				continue;
-			}
-
-			memcpy( qconsole_line, qconsole_pipe_buf, (size_t)lineLen );
-			qconsole_line[ lineLen ] = '\0';
-			qconsole_pipe_len -= consume;
-			if( qconsole_pipe_len > 0 )
-				memmove( qconsole_pipe_buf, qconsole_pipe_buf + consume, (size_t)qconsole_pipe_len );
-			return qconsole_line;
-		}
-
-		if( qconsole_pipe_len >= (int)sizeof( qconsole_pipe_buf ) - 1 )
-		{
-			qconsole_pipe_len = 0;
-			qconsole_pipe_discard = qtrue;
-		}
-
-		if( !attemptedRead )
-		{
-			attemptedRead = 1;
-			if( qconsole_stdin_pipe )
-			{
-				DWORD avail = 0;
-				if( !PeekNamedPipe( qconsole_hin, NULL, 0, NULL, &avail, NULL ) )
-				{
-					qconsole_stdin_pipe = qfalse;
-				}
-				else if( avail > 0 )
-				{
-					DWORD space = (DWORD)( sizeof( qconsole_pipe_buf ) - 1 - qconsole_pipe_len );
-					DWORD toRead = avail < space ? avail : space;
-					DWORD bytesRead = 0;
-					if( toRead > 0 && ReadFile( qconsole_hin, qconsole_pipe_buf + qconsole_pipe_len, toRead, &bytesRead, NULL ) && bytesRead > 0 )
-					{
-						DWORD i;
-						for( i = 0; i < bytesRead; i++ )
-						{
-							if( qconsole_pipe_buf[ qconsole_pipe_len + (int)i ] == '\0' )
-								qconsole_pipe_buf[ qconsole_pipe_len + (int)i ] = '\n';
-						}
-						qconsole_pipe_len += (int)bytesRead;
-						continue;
-					}
-					else if( bytesRead == 0 )
-					{
-						qconsole_stdin_pipe = qfalse;
-					}
-				}
-			}
-			else if( qconsole_stdin_disk )
-			{
-				DWORD space = (DWORD)( sizeof( qconsole_pipe_buf ) - 1 - qconsole_pipe_len );
-				DWORD bytesRead = 0;
-				if( space > 0 && ReadFile( qconsole_hin, qconsole_pipe_buf + qconsole_pipe_len, space, &bytesRead, NULL ) && bytesRead > 0 )
-				{
-					DWORD i;
-					for( i = 0; i < bytesRead; i++ )
-					{
-						if( qconsole_pipe_buf[ qconsole_pipe_len + (int)i ] == '\0' )
-							qconsole_pipe_buf[ qconsole_pipe_len + (int)i ] = '\n';
-					}
-					qconsole_pipe_len += (int)bytesRead;
-					continue;
-				}
-				else
-				{
-					qconsole_stdin_disk = qfalse;
-				}
-			}
-		}
-
-		if( !qconsole_stdin_pipe && !qconsole_stdin_disk && qconsole_pipe_len > 0 )
-		{
-			lineLen = qconsole_pipe_len;
-			while( lineLen > 0 && qconsole_pipe_buf[ lineLen - 1 ] == '\r' )
-				lineLen--;
-			qconsole_pipe_len = 0;
-			if( !qconsole_pipe_discard && lineLen > 0 && lineLen < MAX_EDIT_LINE )
-			{
-				memcpy( qconsole_line, qconsole_pipe_buf, (size_t)lineLen );
-				qconsole_line[ lineLen ] = '\0';
-				return qconsole_line;
-			}
-			qconsole_pipe_discard = qfalse;
-		}
-
-		return NULL;
+		DWORD available;
+		if( !PeekNamedPipe( qconsole_hin, NULL, 0, NULL, &available, NULL ) )
+			return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+		if( !available )
+			return -1;
+		if( available < (DWORD)size )
+			size = (int)available;
 	}
+	else if( qconsole_stdin_type != FILE_TYPE_DISK )
+		return 0;
+
+	if( !ReadFile( qconsole_hin, buffer, size, &count, NULL ) )
+		return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+	return (int)count;
 }
 
 /*
@@ -509,8 +463,19 @@ char *CON_Input( void )
 	int i;
 	int newlinepos = -1;
 
-	if( !qconsole_hin_is_console )
-		return CON_PipeInput( );
+	// Final packet profiling can poll console input again inside Com_Quit_f.
+	switch( InterlockedCompareExchange( &qconsole_shutdown_state, CON_QUITTING, CON_QUIT_PENDING ) )
+	{
+		case CON_QUIT_PENDING:
+			Cmd_TokenizeString( "" );
+			Com_Quit_f();
+			return NULL;
+		case CON_QUITTING:
+			return NULL;
+	}
+
+	if( !qconsole_hin_valid )
+		return CON_StreamInput( &qconsole_stream, CON_ReadStdin );
 
 	if( !GetNumberOfConsoleInputEvents( qconsole_hin, &events ) )
 		return NULL;
@@ -687,7 +652,7 @@ void CON_WindowsColorPrint( const char *msg )
 			if( *msg == '\n' )
 			{
 				// Reset color and then add the newline
-				if( qconsole_hout_is_console )
+				if( qconsole_hout_valid && qconsole_attrib_valid )
 					SetConsoleTextAttribute( qconsole_hout, CON_ColorCharToAttrib( COLOR_WHITE ) );
 				fputs( "\n", stderr );
 				msg++;
@@ -695,7 +660,7 @@ void CON_WindowsColorPrint( const char *msg )
 			else
 			{
 				// Set the color
-				if( qconsole_hout_is_console )
+				if( qconsole_hout_valid && qconsole_attrib_valid )
 					SetConsoleTextAttribute( qconsole_hout, CON_ColorCharToAttrib( *( msg + 1 ) ) );
 				msg += 2;
 			}
@@ -718,10 +683,8 @@ void CON_WindowsColorPrint( const char *msg )
 		fputs( buffer, stderr );
 	}
 
-	if( !qconsole_hout_is_console )
-	{
+	if( !qconsole_hout_valid )
 		fflush( stderr );
-	}
 }
 
 /*

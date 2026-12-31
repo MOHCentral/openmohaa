@@ -9,6 +9,7 @@ endforeach()
 enable_testing()
 include(tests/browser_cancel)
 
+include(tests/win32_console)
 include(tests/lz77)
 include(tests/script_md5)
 include(tests/particle)

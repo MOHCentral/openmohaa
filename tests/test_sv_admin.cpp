@@ -95,6 +95,7 @@ void QDECL Com_Error(int, const char *fmt, ...)
     va_start(ap, fmt);
     AppendLog(fmt, ap);
     va_end(ap);
+    std::exit(EXIT_FAILURE);
 }
 
 cvar_t *Cvar_Get(const char *name, const char *value, int)

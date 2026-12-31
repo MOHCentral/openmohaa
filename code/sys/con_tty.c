@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
 #include "sys_local.h"
+#include "con_stream.h"
 #include "../qcommon/admin_credentials.h"
 
 #ifndef DEDICATED
@@ -46,7 +47,7 @@ called before and after a stdout or stderr output
 */
 
 extern qboolean stdinIsATTY;
-static qboolean stdin_active;
+static conStream_t stdin_stream;
 // general flag to tell about tty console mode
 static qboolean ttycon_on = qfalse;
 static int ttycon_hide = 0;
@@ -293,7 +294,7 @@ void CON_Init( void )
 	{
 		Com_Printf("tty console mode disabled\n");
 		ttycon_on = qfalse;
-		stdin_active = qtrue;
+		memset( &stdin_stream, 0, sizeof( stdin_stream ) );
 		return;
 	}
 
@@ -324,6 +325,19 @@ void CON_Init( void )
 	ttycon_on = qtrue;
 	ttycon_hide = 1; // Mark as hidden, so prompt is shown in CON_Show
 	CON_Show();
+}
+
+static int CON_ReadStdin( char *buffer, int size )
+{
+	fd_set fdset;
+	struct timeval timeout = { 0, 0 };
+
+	FD_ZERO( &fdset );
+	FD_SET( STDIN_FILENO, &fdset );
+	if( select( STDIN_FILENO + 1, &fdset, NULL, NULL, &timeout ) <= 0 )
+		return -1;
+
+	return (int)read( STDIN_FILENO, buffer, size );
 }
 
 /*
@@ -471,33 +485,8 @@ char *CON_Input( void )
 
 		return NULL;
 	}
-	else if (stdin_active)
-	{
-		int     len;
-		fd_set  fdset;
-		struct timeval timeout;
 
-		FD_ZERO(&fdset);
-		FD_SET(STDIN_FILENO, &fdset); // stdin
-		timeout.tv_sec = 0;
-		timeout.tv_usec = 0;
-		if(select (STDIN_FILENO + 1, &fdset, NULL, NULL, &timeout) == -1 || !FD_ISSET(STDIN_FILENO, &fdset))
-			return NULL;
-
-		len = read(STDIN_FILENO, text, sizeof(text));
-		if (len == 0)
-		{ // eof!
-			stdin_active = qfalse;
-			return NULL;
-		}
-
-		if (len < 1)
-			return NULL;
-		text[len-1] = 0;    // rip off the /n and terminate
-
-		return text;
-	}
-	return NULL;
+	return CON_StreamInput( &stdin_stream, CON_ReadStdin );
 }
 
 /*

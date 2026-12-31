@@ -53,7 +53,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #endif
 #endif
 
-#include "sys_local.h"
+#include "sys_signals.h"
 #include "sys_loadlib.h"
 
 #include "../qcommon/q_shared.h"
@@ -904,11 +904,7 @@ int main( int argc, char **argv )
 	Sys_InitEx(); // Added in OPM
 	NET_Init( );
 
-	signal( SIGILL, Sys_SigHandler );
-	signal( SIGFPE, Sys_SigHandler );
-	signal( SIGSEGV, Sys_SigHandler );
-	signal( SIGTERM, Sys_SigHandler );
-	signal( SIGINT, Sys_SigHandler );
+	Sys_InitSignalHandlers();
 
 #ifdef __EMSCRIPTEN__
 	emscripten_set_main_loop( Com_Frame, 0, 1 );
