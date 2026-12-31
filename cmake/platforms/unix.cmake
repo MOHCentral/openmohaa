@@ -23,6 +23,25 @@ list(APPEND COMMON_LIBRARIES
 
 list(APPEND SYSTEM_PLATFORM_SOURCES ${SOURCE_DIR}/sys/new/sys_unix_new.c)
 
+# Backtraces are provided by libc on some platforms, libexecinfo on
+# others, and neither on a stock musl installation.
+include(CheckSymbolExists)
+check_symbol_exists(backtrace_symbols "execinfo.h" HAVE_LIBC_BACKTRACE)
+if(NOT HAVE_LIBC_BACKTRACE)
+    include(CMakePushCheckState)
+    cmake_push_check_state()
+    set(CMAKE_REQUIRED_LIBRARIES execinfo)
+    check_symbol_exists(backtrace_symbols "execinfo.h" HAVE_LIBEXECINFO_BACKTRACE)
+    cmake_pop_check_state()
+    if(HAVE_LIBEXECINFO_BACKTRACE)
+        list(APPEND CLIENT_LIBRARIES execinfo)
+        list(APPEND SERVER_LIBRARIES execinfo)
+    endif()
+endif()
+if(HAVE_LIBC_BACKTRACE OR HAVE_LIBEXECINFO_BACKTRACE)
+    set_property(SOURCE ${SOURCE_DIR}/sys/new/sys_unix_new.c APPEND PROPERTY COMPILE_DEFINITIONS HAVE_EXECINFO)
+endif()
+
 find_package(Threads)
 list(APPEND COMMON_LIBRARIES ${CMAKE_DL_LIBS} ${CMAKE_THREAD_LIBS_INIT})
 

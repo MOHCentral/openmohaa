@@ -617,6 +617,11 @@ void L_ShutdownEvents(void)
 
     L_ClearEventList();
 
+#if defined(GAME_DLL)
+    // The registration nodes were consumed on the first load. Keep the
+    // definitions until the module's static objects are destroyed so a
+    // loader that retains the module can initialize the next map.
+#else
     Event::commandList.clear();
     Event::eventDefList.clear();
 #ifdef WITH_SCRIPT_ENGINE
@@ -625,7 +630,7 @@ void L_ShutdownEvents(void)
     Event::getterCommandList.clear();
     Event::setterCommandList.clear();
 #endif
-
+#endif
     Listener::EventSystemStarted = false;
 }
 
