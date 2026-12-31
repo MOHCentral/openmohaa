@@ -223,12 +223,10 @@ void Cbuf_Execute (int msec)
 					else if (! in_slash_comment && text[i] == '/' && text[i+1] == '*')
 						in_star_comment = qtrue;
 					else if (in_star_comment && text[i] == '*' && text[i+1] == '/') {
+						// Fixed in OPM
+						//  The rest of the line still belongs to this command.
 						in_star_comment = qfalse;
-						// If we are in a star comment, then the part after it is valid
-						// Note: This will cause it to NUL out the terminating '/'
-						// but ExecuteString doesn't require it anyway.
 						i++;
-						break;
 					}
 				}
 				if (! in_slash_comment && ! in_star_comment && text[i] == ';')
@@ -647,10 +645,18 @@ char *Cmd_Cmd(void)
 void Cmd_Args_Sanitize(void)
 {
 	int i;
+	const qboolean isCallVote = !Q_stricmp(Cmd_Argv(0), "callvote");
 
 	for(i = 1; i < cmd_argc; i++)
 	{
 		char *c = cmd_argv[i];
+
+		// Fixed in OPM
+		//  Drop all vote arguments so the game shows usage instead of voting on altered text.
+		if (isCallVote && (strstr(c, "//") || strstr(c, "/*") || strstr(c, "*/"))) {
+			cmd_argc = 1;
+			return;
+		}
 		
 		if(strlen(c) > MAX_CVAR_VALUE_STRING - 1)
 			c[MAX_CVAR_VALUE_STRING - 1] = '\0';

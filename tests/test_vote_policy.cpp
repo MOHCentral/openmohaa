@@ -120,6 +120,10 @@ static void TestArguments()
         CHECK(!allowed(std::string("map") + ch, "dm/a"));
         CHECK(!allowed("map", value));
     }
+    for (auto value : {"foo/*bar*/baz", "foo//bar", "foo*/bar", "/*comment", "comment//"}) {
+        CHECK(!SafeArgument(value));
+        CHECK(!allowed("kick", value));
+    }
     CHECK(ValidMap("obj/obj_team2"));
     CHECK(ValidMap("m1l1"));
     CHECK(ValidMap(std::string(242, 'a')));

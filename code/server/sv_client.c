@@ -1681,6 +1681,13 @@ void SV_ExecuteClientCommand( client_t *cl, const char *s, qboolean clientOK ) {
 	
 	Cmd_TokenizeString( s );
 
+	// Fixed in OPM
+	//  Check the original vote text because tokenization can strip an unquoted comment marker.
+	if ( !Q_stricmp( Cmd_Argv( 0 ), "callvote" ) &&
+		( strstr( s, "//" ) || strstr( s, "/*" ) || strstr( s, "*/" ) ) ) {
+		Cmd_TokenizeString( "callvote" );
+	}
+
 	if (SV_AdminClientCommand(cl, clientOK)) {
 		return;
 	}
