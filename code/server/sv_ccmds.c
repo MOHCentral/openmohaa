@@ -1676,6 +1676,7 @@ void SV_AddOperatorCommands(void) {
 	}
 
 	Cmd_AddCommand("rehashbans", SV_RehashBans_f);
+	SV_NameFilterAddCommands();
 	Cmd_AddCommand("listbans", SV_ListBans_f);
 	Cmd_AddCommand("banaddr", SV_BanAddr_f);
 	Cmd_AddCommand("exceptaddr", SV_ExceptAddr_f);
