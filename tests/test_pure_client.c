@@ -10,9 +10,10 @@
 
 serverStatic_t svs;
 server_t sv;
-static cvar_t pure, game, gametype;
+static cvar_t pure, game, gametype, demo;
 cvar_t *sv_pure = &pure;
 cvar_t *com_target_game = &game;
+cvar_t *com_target_demo = &demo;
 cvar_t *g_gametype = &gametype;
 
 static client_t candidate;
@@ -29,7 +30,36 @@ static void SetUp(void) {
 	svs.time = 0;
 	pure.integer = 1;
 	game.integer = TG_MOH;
+	demo.integer = 0;
 	gametype.integer = GT_FFA;
+}
+
+static void TestPureJoinVersion(void) {
+	static const struct {
+		int         game, gametype, pure, demo;
+		const char *version;
+		qboolean    reject;
+	} cases[] = {
+	    {TG_MOH,   GT_OBJECTIVE,     1, 0, "",            qtrue },
+	    {TG_MOH,   GT_FFA,           1, 0, "",            qtrue },
+	    {TG_MOH,   GT_FFA,           1, 0, "1.12",        qfalse},
+	    {TG_MOH,   GT_FFA,           1, 0, "1.12+0.83.0", qfalse},
+	    {TG_MOH,   GT_FFA,           0, 0, "",            qfalse},
+	    {TG_MOH,   GT_FFA,           1, 1, "",            qfalse},
+	    {TG_MOH,   GT_SINGLE_PLAYER, 1, 0, "",            qfalse},
+	    {TG_MOHTA, GT_FFA,           1, 0, "",            qfalse},
+	    {TG_MOHTT, GT_FFA,           1, 0, "",            qfalse},
+	};
+
+	size_t i;
+
+	for (i = 0; i < ARRAY_LEN(cases); i++) {
+		game.integer     = cases[i].game;
+		gametype.integer = cases[i].gametype;
+		pure.integer     = cases[i].pure;
+		demo.integer     = cases[i].demo;
+		CHECK(SV_ShouldRejectPureJoin(cases[i].version) == cases[i].reject);
+	}
 }
 
 static void TestMissingChecksums(void) {
@@ -130,6 +160,7 @@ static void TestLostRestartGameState(void) {
 }
 
 int main(void) {
+	TestPureJoinVersion();
 	TestLostRestartGameState();
 	TestMissingChecksums();
 	TestDownloadAndNewGamestate();
