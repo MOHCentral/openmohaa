@@ -4635,6 +4635,12 @@ void ScriptThread::AddObjective(int index, int status, str text, Vector location
 
 void ScriptThread::SetCurrentObjective(int iObjective, int iTeam)
 {
+    // Global selections write only the global location. Reset clears all three.
+    if (iObjective == -1) {
+        g_TOWObjectiveMan.ClearCurrentObjective(TEAM_NONE);
+    } else if (iTeam != TEAM_NONE) {
+        g_TOWObjectiveMan.ClearCurrentObjective(iTeam);
+    }
     gi.setConfigstring(CS_CURRENT_OBJECTIVE, va("%i", iObjective));
 
     if (iObjective == -1) {
@@ -4644,9 +4650,11 @@ void ScriptThread::SetCurrentObjective(int iObjective, int iTeam)
     } else {
         const char *s   = gi.getConfigstring(CS_OBJECTIVES + iObjective);
         const char *loc = Info_ValueForKey(s, "loc");
-        Vector      v;
+        Vector      v = vec_zero;
 
-        sscanf(loc, "%f %f %f", &v[0], &v[1], &v[2]);
+        if (sscanf(loc, "%f %f %f", &v[0], &v[1], &v[2]) != 3) {
+            v = vec_zero;
+        }
 
         //
         // Added in 2.0
