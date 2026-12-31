@@ -22,6 +22,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #pragma once
 
+#include "bot_preferences.h"
+
 struct saved_bot_t {
     char userinfo[MAX_INFO_STRING];
 
@@ -44,6 +46,9 @@ void         G_RemoveBot(gentity_t *ent);
 void         G_RemoveBots(unsigned int num);
 unsigned int G_GetNumBots();
 const char  *G_GetBotSkill();
+int          G_GetBotSkillValue(gentity_t *ent);
+const char  *G_GetBotPrimaryPreference(gentity_t *ent);
+bot_preferences::TeamPreference G_GetBotTeamPreference(gentity_t *ent);
 bool         G_IsBot(gentity_t *ent);
 bool         G_IsPlayer(gentity_t *ent);
 void         G_ResetBots();

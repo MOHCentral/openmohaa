@@ -6,6 +6,7 @@ file(GLOB SRCS_common
     ${SOURCE_DIR}/gamespy/darray.c
     ${SOURCE_DIR}/gamespy/gserver.c
     ${SOURCE_DIR}/gamespy/gserverlist.c
+    ${SOURCE_DIR}/gamespy/gserverlist_resolver.c
 	${SOURCE_DIR}/gamespy/hashtable.c
 	${SOURCE_DIR}/gamespy/md5c.c
 	${SOURCE_DIR}/gamespy/gutil.c
@@ -24,6 +25,10 @@ file(GLOB SRCS_qr2
 )
 
 add_library(gcd_common STATIC ${SRCS_common})
+if(UNIX AND NOT EMSCRIPTEN)
+    find_package(Threads REQUIRED)
+    target_link_libraries(gcd_common PUBLIC Threads::Threads)
+endif()
 add_library(gcd_key STATIC ${SRCS_gcdkey})
 add_library(gcd_natneg STATIC ${SRCS_natneg})
 add_library(gcd_qr2 STATIC ${SRCS_qr2})

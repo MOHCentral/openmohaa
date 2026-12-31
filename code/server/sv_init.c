@@ -969,6 +969,12 @@ void SV_SpawnServer( const char *server, qboolean loadgame, qboolean restart, qb
 					// this generally shouldn't happen, because the client
 					// was connected before the level change
 					SV_DropClient( &svs.clients[ i ], denied );
+				} else if ( SV_AAPureClientNeedsCheck( &svs.clients[ i ] ) ) {
+					// Queue a gamestate with the new server ID before this
+					// connection can enter. Downloads finish on the old ID.
+					svs.clients[ i ].state = CS_CONNECTED;
+					svs.clients[ i ].gamestateMessageNum = -1;
+					SV_SetConfigstring( CS_SYSTEMINFO, Cvar_InfoString_Big( CVAR_SYSTEMINFO ) );
 				} else {
 					// send the client's last usercmd
 					SV_ClientEnterWorld( &svs.clients[ i ], &svs.clients[ i ].lastUsercmd );

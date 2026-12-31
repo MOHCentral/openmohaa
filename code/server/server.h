@@ -214,6 +214,7 @@ typedef struct client_s {
 	int				snapshotMsec;		// requests a snapshot every snapshotMsec unless rate choked
 	int				pureAuthentic;
 	qboolean  gotCP; // TTimo - additional flag to distinguish between a bad pure checksum, and no cp command at all
+	int				pureCheckStartTime;	// first move awaiting a pure checksum, or -1
     netchan_t		netchan;
 	// Added in 2.0
     netprofclient_t netprofile;
@@ -516,6 +517,13 @@ void SV_HandleNonPVSSound();
 void SV_ApplyOriginalConfigTweaks();
 void SV_ApplyFirstConfigTweaks();
 
+//
+// sv_pure.c
+//
+void SV_ResetPureClient( client_t *client );
+qboolean SV_AAPureClientNeedsCheck( const client_t *client );
+qboolean SV_ShouldResendGameState( const client_t *client, int serverId );
+qboolean SV_PureClientMoveTimedOut( client_t *client );
 
 //
 // sv_client.c

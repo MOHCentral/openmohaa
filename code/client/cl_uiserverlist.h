@@ -76,6 +76,7 @@ protected:
 
 public:
     UIFAKKServerList();
+    ~UIFAKKServerList() override;
 
     void Draw(void) override;
     void SortByColumn(int column) override;

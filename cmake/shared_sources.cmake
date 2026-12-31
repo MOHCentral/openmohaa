@@ -20,6 +20,7 @@ set(COMMON_SOURCES
     ${SOURCE_DIR}/qcommon/common.c
     ${SOURCE_DIR}/qcommon/crc.c
     ${SOURCE_DIR}/qcommon/cvar.c
+    ${SOURCE_DIR}/qcommon/cvar_archive.c
     ${SOURCE_DIR}/qcommon/files.cpp
     ${SOURCE_DIR}/qcommon/ioapi.c
     ${SOURCE_DIR}/qcommon/huffman.cpp
@@ -66,6 +67,7 @@ set(SERVER_SOURCES
     ${SOURCE_DIR}/server/sv_snapshot.c
     ${SOURCE_DIR}/server/sv_snd.c
     ${SOURCE_DIR}/server/sv_world.c
+    ${SOURCE_DIR}/server/sv_pure.c
 )
 
 list(APPEND SYSTEM_SOURCES
