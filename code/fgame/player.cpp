@@ -890,6 +890,7 @@ Event EV_Player_RefreshArenaUI
     "Refresh the arena UI",
     EV_NORMAL
 );
+extern Event EV_Player_AllowedMaps;
 Event EV_Player_CallVote
 (
     "callvote",
@@ -1908,6 +1909,7 @@ CLASS_DECLARATION(Sentient, Player, "player") {
     {&EV_Player_GetInJail,                &Player::EventGetInJail               },
     {&EV_Player_Spectator,                &Player::Spectator                    },
     {&EV_Player_PickWeapon,               &Player::PickWeaponEvent              },
+    {&EV_Player_AllowedMaps,              &Player::AllowedMaps                  },
     {&EV_Player_CallVote,                 &Player::CallVote                     },
     {&EV_Player_Vote,                     &Player::Vote                         },
     {&EV_Player_RetrieveVoteOptions,      &Player::RetrieveVoteOptions          },
@@ -9998,6 +10000,16 @@ void Player::Disconnect(void)
     //     }
 }
 
+void Player::AllowedMaps(Event *ev)
+{
+    int page = 1;
+    if (ev->NumArgs() && (!VotePolicy::ParseInteger(ev->GetString(1).c_str(), page) || page < 1)) {
+        HUDPrint("Usage: allowedmaps [page]\n");
+        return;
+    }
+    gi.SendServerCommand(edict - g_entities, "print \"%s\"", level.m_voteRules.MapPage(page).c_str());
+}
+
 void Player::CallVote(Event *ev)
 {
     str arg1;
@@ -10013,7 +10025,8 @@ void Player::CallVote(Event *ev)
         return;
     }
 
-    if (level.m_voteTime != 0.0f) {
+    // CheckVote owns the approved command until its three-second delay expires.
+    if (level.m_voteTime || level.m_nextVoteTime) {
         HUDPrint(va("%s\n", gi.LV_ConvertString("A vote is already in progress.")));
         return;
     }
@@ -10060,27 +10073,30 @@ void Player::CallVote(Event *ev)
     }
 #endif
 
+    if (ev->NumArgs() < 1 || ev->NumArgs() > 2) {
+        HUDPrint("Usage: callvote <command> [argument]\n");
+        return;
+    }
     arg1 = ev->GetString(1);
     if (ev->NumArgs() > 1) {
         arg2 = ev->GetString(2);
     }
 
-    if (!atoi(arg1.c_str())) {
-        if (strchr(arg1.c_str(), ';') || strchr(arg2.c_str(), ';')) {
-            HUDPrint(va("%s\n", gi.LV_ConvertString("Invalid vote string.")));
-            return;
-        }
-
-        if (Q_stricmp(arg1.c_str(), "restart") && Q_stricmp(arg1.c_str(), "nextmap") && Q_stricmp(arg1.c_str(), "map")
-            && Q_stricmp(arg1.c_str(), "g_gametype") && Q_stricmp(arg1.c_str(), "kick")
-            && Q_stricmp(arg1.c_str(), "clientkick") && Q_stricmp(arg1.c_str(), "fraglimit")) {
-            HUDPrint(va("%s\n", gi.LV_ConvertString("Invalid vote string.")));
-            HUDPrint(va(
-                "%s restart, nextmap, map <mapname>, g_gametype <n>, fraglimit <n>, timelimit <n>, kick <player>, and "
-                "clientkick <player #>.\n",
-                gi.LV_ConvertString("Vote commands are:")
-            ));
-
+    level.m_voteDuration = VotePolicy::Duration(g_votetimeout->value);
+    int voteIndex;
+    if (!VotePolicy::ParseInteger(arg1.c_str(), voteIndex)) {
+        VotePolicy::Proposal proposal;
+        const char *error = level.m_voteRules.Build(
+            arg1.c_str(), arg2.c_str(), game.maxclients, GT_MAX_GAME_TYPE, sv_nextmap->string, proposal
+        );
+        if (error) {
+            HUDPrint(va("%s\n", gi.LV_ConvertString(error)));
+            if (!level.m_voteRules.Configured()) {
+                HUDPrint(va(
+                    "%s restart, nextmap, map <mapname>, g_gametype <n>, fraglimit <n>, timelimit <n>, kick <player>, "
+                    "and clientkick <player #>.\n", gi.LV_ConvertString("Vote commands are:")
+                ));
+            }
             return;
         }
 
@@ -10113,67 +10129,31 @@ void Player::CallVote(Event *ev)
                 HUDPrint(va("%s %s\n", arg2.c_str(), gi.LV_ConvertString("is not a valid player name to kick.")));
                 return;
             }
-        } else if (!Q_stricmp(arg1.c_str(), "map") && *sv_nextmap->string) {
-            level.m_voteString = va("%s %s; set next map \"%s\"", arg1.c_str(), arg2.c_str(), arg2.c_str());
-        } else {
-            level.m_voteString = va("%s %s", arg1.c_str(), arg2.c_str());
-        }
-
-        if (level.m_nextVoteTime) {
-            level.m_nextVoteTime = 0;
-            gi.SendConsoleCommand(va("%s", level.m_voteString.c_str()));
-        }
-
-        if (!Q_stricmp(arg1.c_str(), "g_gametype")) {
-            int gametypeNum;
-
-            // get the gametype number
-            gametypeNum = atoi(arg2.c_str());
-            if (gametypeNum <= GT_SINGLE_PLAYER || gametypeNum >= GT_MAX_GAME_TYPE) {
-                HUDPrint(va("%s\n", gi.LV_ConvertString("Invalid gametype for a vote.")));
+        } else if (!Q_stricmp(arg1.c_str(), "clientkick")) {
+            const gentity_t& target = g_entities[proposal.number];
+            if (!target.inuse || !target.client || !target.entity || target.entity == this) {
+                HUDPrint("Invalid kick target.\n");
                 return;
             }
+        }
 
-            level.m_voteString = va("%s %i", arg1.c_str(), gametypeNum);
-
-            switch (gametypeNum) {
-            case GT_FFA:
-                level.m_voteName = "Game Type Free-For-All";
-                break;
-            case GT_TEAM:
-                level.m_voteName = "Game Type Match";
-                break;
-            case GT_TEAM_ROUNDS:
-                level.m_voteName = "Game Type Round-Based-Match";
-                break;
-            case GT_OBJECTIVE:
-                level.m_voteName = "Game Type Objective-Match";
-                break;
-            case GT_TOW:
-                level.m_voteName = "Game Type Tug of War";
-                break;
-            case GT_LIBERATION:
-                level.m_voteName = "Game Type Liberation";
-                break;
-            default:
-                HUDPrint(va("%s %s %d\n", gi.LV_ConvertString("Game Type"), arg1.c_str(), gametypeNum));
-                return;
+        level.m_voteString = proposal.command.c_str();
+        level.m_voteName   = proposal.description.c_str();
+        // Keep stock labels on unconfigured servers.
+        if (!level.ShowVoteProgress()) {
+            if (!Q_stricmp(arg1.c_str(), "g_gametype")) {
+                static const char *const names[GT_MAX_GAME_TYPE] = {
+                    "", "Game Type Free-For-All", "Game Type Match", "Game Type Round-Based-Match",
+                    "Game Type Objective-Match", "Game Type Tug of War", "Game Type Liberation"
+                };
+                level.m_voteName = names[proposal.number];
+            } else if (!Q_stricmp(arg1.c_str(), "map")) {
+                level.m_voteName = va("Map %s", arg2.c_str());
             }
-        } else if (!Q_stricmp(arg1.c_str(), "map")) {
-            if (*sv_nextmap->string) {
-                level.m_voteString = va("%s %s; set nextmap \"%s\"", arg1.c_str(), arg2.c_str(), sv_nextmap->string);
-            } else {
-                level.m_voteString = va("%s %s", arg1.c_str(), arg2.c_str());
-            }
-
-            level.m_voteName = va("Map %s", arg2.c_str());
-        } else {
-            level.m_voteString = va("%s %s", arg1.c_str(), arg2.c_str());
-            level.m_voteName   = level.m_voteString;
         }
     } else {
-        int              voteIndex;
-        int              subListIndex;
+        // Numeric SH/BT menu choices are defined separately by the server's callvote.cfg.
+        int              subListIndex = 0;
         str              voteOptionCommand;
         str              voteOptionSubCommand;
         str              voteOptionName;
@@ -10190,7 +10170,6 @@ void Player::CallVote(Event *ev)
 
         char buffer[64];
 
-        voteIndex = atoi(arg1.c_str());
         if (!level.GetVoteOptionMain(voteIndex, &voteOptionCommand, &optionType)) {
             HUDPrint(va("%s\n", gi.LV_ConvertString("Invalid vote option.")));
             return;
@@ -10204,9 +10183,8 @@ void Player::CallVote(Event *ev)
             level.m_voteName   = voteOptionName;
             break;
         case VOTE_OPTION_LIST:
-            subListIndex = atoi(arg2.c_str());
-
-            if (!level.GetVoteOptionSub(voteIndex, subListIndex, &voteOptionSubCommand)) {
+            if (!VotePolicy::ParseInteger(arg2.c_str(), subListIndex)
+                || !level.GetVoteOptionSub(voteIndex, subListIndex, &voteOptionSubCommand)) {
                 HUDPrint(
                     va("%s %i %s \"%s\".\n",
                        gi.LV_ConvertString("Invalid vote choice"),
@@ -10225,7 +10203,7 @@ void Player::CallVote(Event *ev)
             );
             break;
         case VOTE_OPTION_TEXT:
-            if (strchr(arg2.c_str(), ';')) {
+            if (!VotePolicy::SafeArgument(arg2.c_str())) {
                 HUDPrint(va("%s\n", gi.LV_ConvertString("Invalid vote text entered.")));
                 return;
             }
@@ -10234,7 +10212,10 @@ void Player::CallVote(Event *ev)
             level.m_voteName   = va("%s %s", gi.LV_ConvertString(voteOptionName.c_str()), arg2.c_str());
             break;
         case VOTE_OPTION_INTEGER:
-            optionInteger = atoi(arg2.c_str());
+            if (!VotePolicy::ParseInteger(arg2.c_str(), optionInteger)) {
+                HUDPrint(va("%s\n", gi.LV_ConvertString("Invalid vote integer entered.")));
+                return;
+            }
             Com_sprintf(buffer, sizeof(buffer), "%d", optionInteger);
 
             if (Q_stricmp(buffer, arg2.c_str())) {
@@ -10259,8 +10240,8 @@ void Player::CallVote(Event *ev)
             break;
         case VOTE_OPTION_CLIENT:
         case VOTE_OPTION_CLIENT_NOT_SELF:
-            optionClientNum = atoi(arg2.c_str());
-            if (optionClientNum < 0 || optionClientNum >= game.maxclients) {
+            if (!VotePolicy::ParseInteger(arg2.c_str(), optionClientNum)
+                || optionClientNum < 0 || optionClientNum >= game.maxclients) {
                 HUDPrint(va("%s\n", gi.LV_ConvertString("Invalid client number for a vote.")));
                 return;
             }
@@ -10290,9 +10271,10 @@ void Player::CallVote(Event *ev)
     G_PrintfClient(edict, "called a vote (%s)\n", level.m_voteName.c_str());
     G_PrintToAllClients(va("%s %s.\n", client->pers.netname, gi.LV_ConvertString("called a vote")));
 
-    level.m_voteTime = (level.svsFloatTime - level.svsStartFloatTime) * 1000;
-    level.m_voteYes  = 1;
-    level.m_voteNo   = 0;
+    level.m_voteTime       = level.inttime ? level.inttime : 1;
+    level.m_voteNextUpdate = 0;
+    level.m_voteYes        = 1;
+    level.m_voteNo         = 0;
 
     // Reset all player's vote
     numVoters = 0;
@@ -10300,7 +10282,7 @@ void Player::CallVote(Event *ev)
     for (int i = 0; i < game.maxclients; i++) {
         gentity_t *ent = &g_entities[i];
 
-        if (!ent->client || !ent->inuse) {
+        if (!ent->client || !ent->inuse || !ent->entity || (ent->r.svFlags & SVF_BOT)) {
             continue;
         }
 
@@ -10319,7 +10301,8 @@ void Player::CallVote(Event *ev)
         //
         // clients below version 2.0 don't support vote cs
         //
-        gi.setConfigstring(CS_VOTE_TIME, va("%i", level.m_voteTime));
+        const int start = VotePolicy::ClientStartTime(level.svsTime, level.m_voteDuration);
+        gi.setConfigstring(CS_VOTE_TIME, va("%i", start));
         gi.setConfigstring(CS_VOTE_STRING, level.m_voteName.c_str());
         gi.setConfigstring(CS_VOTE_YES, va("%i", level.m_voteYes));
         gi.setConfigstring(CS_VOTE_NO, va("%i", level.m_voteNo));

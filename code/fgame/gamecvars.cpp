@@ -145,6 +145,8 @@ cvar_t *g_healthdrop;
 cvar_t *g_healrate;
 
 cvar_t *g_allowvote;
+cvar_t *g_votetimeout;
+cvar_t *g_voteprogress;
 cvar_t *g_monitor;
 cvar_t *g_monitorNum;
 
@@ -506,6 +508,8 @@ void CVAR_Init(void)
         g_healrate = gi.Cvar_Get("g_healrate", "0", 0);
     }
     g_allowvote          = gi.Cvar_Get("g_allowvote", "1", CVAR_SERVERINFO);
+    g_votetimeout        = gi.Cvar_Get("g_votetimeout", "0.5", 0);
+    g_voteprogress       = gi.Cvar_Get("g_voteprogress", "0", 0);
     g_maprotation_filter = gi.Cvar_Get("g_maprotation_filter", "ffa", 0);
     g_warmup             = gi.Cvar_Get("g_warmup", "20", CVAR_ARCHIVE);
     g_doWarmup           = gi.Cvar_Get("g_doWarmup", "1", 0);

@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../corepp/listener.h"
 #include "g_public.h"
 #include "bg_voteoptions.h"
+#include "vote_policy.h"
 #include "scriptdelegate.h"
 
 #define MAX_HEAD_SENTIENTS 2
@@ -213,6 +214,9 @@ public:
     int m_numArenas;
 
     // Voting variables
+    VotePolicy::Rules m_voteRules;
+    int m_voteDuration;
+    int m_voteNextUpdate;
     int m_voteTime;
     int m_nextVoteTime;
     int m_voteYes;
@@ -330,6 +334,7 @@ public:
     bool GetVoteOptionMainName(int index, str *outVoteName);
     bool GetVoteOptionSubName(int index, int listIndex, str *outName);
     //====
+    bool ShowVoteProgress() const;
     void CheckVote();
     void SetupMaplist(); // Added in 2.0
 

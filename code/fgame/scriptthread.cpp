@@ -2068,6 +2068,16 @@ Event EV_Player_ServerCommand
     EV_NORMAL,
     Event::RegistrationOrder::Append
 );
+Event EV_Player_AllowedMaps
+(
+    "allowedmaps",
+    EV_CONSOLE,
+    "I",
+    "page",
+    "List maps allowed for text votes",
+    EV_NORMAL,
+    Event::RegistrationOrder::Append
+);
 Event EV_ScriptThread_Md5String
 (
     "md5string",
