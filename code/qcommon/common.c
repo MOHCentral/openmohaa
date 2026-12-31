@@ -2823,6 +2823,16 @@ void Field_CompleteFilename(const char* dir,
 
     FS_FilenameCompletion(dir, ext, filter, stripExt, FindMatches, allowNonPureFilesOnDisk);
 
+    if (matchCount == 1 && strchr(shortestMatch, ' ')) {
+        const size_t length = strlen(shortestMatch);
+        if (length + 3 > sizeof(shortestMatch)) {
+            return;
+        }
+        memmove(shortestMatch + 1, shortestMatch, length);
+        shortestMatch[0] = shortestMatch[length + 1] = '"';
+        shortestMatch[length + 2] = '\0';
+    }
+
     if (!Field_Complete())
         FS_FilenameCompletion(dir, ext, filter, stripExt, PrintMatches, allowNonPureFilesOnDisk);
 }
@@ -2839,6 +2849,10 @@ void Field_CompleteCommand(char* cmd,
 
     // Skip leading whitespace and quotes
     cmd = Com_SkipCharset(cmd, " \"");
+
+    if (!*cmd) {
+        return;
+    }
 
     Cmd_TokenizeStringIgnoreQuotes(cmd);
     completionArgument = Cmd_Argc();

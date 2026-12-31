@@ -614,6 +614,19 @@ qboolean UIConsole::KeyEvent(int key, unsigned int time)
 
 	switch (key) {
 	case K_TAB:
+		// Added in OPM
+		//  Use registered argument completers after the command name.
+		if (m_refreshcompletionbuffer && strchr(m_currentline.c_str(), ' ')) {
+			field_t field = {};
+			if (m_currentline.length() < sizeof(field.buffer)) {
+				Q_strncpyz(field.buffer, m_currentline.c_str(), sizeof(field.buffer));
+				Field_AutoComplete(&field);
+				m_currentline = field.buffer;
+				m_caret = m_currentline.length();
+			}
+			break;
+		}
+
 		if (m_refreshcompletionbuffer) {
 			m_completionbuffer        = m_currentline;
 			m_refreshcompletionbuffer = false;

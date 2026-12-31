@@ -2716,7 +2716,9 @@ static char **FS_ListFilteredFilesInternal( const char *path, const char *extens
 					
 					zpathLen = FS_ReturnPath(name, zpath, &depth);
 
-					if ( pathLength > (zpathLen + 1) || Q_stricmpn( name, path, pathLength ) || (pathLength && name[pathLength] != '/' && name[pathLength] != '\\') || ((!wantSubs || bDirSearch) && depth - pathDepth != 1) ) {
+					if ( pathLength > (zpathLen + 1) || Q_stricmpn( name, path, pathLength )
+						|| (pathLength && name[pathLength] != '/' && name[pathLength] != '\\')
+						|| ((!wantSubs || bDirSearch) && depth - pathDepth != 1) ) {
 						continue;
 					}
 
@@ -2781,6 +2783,15 @@ static char **FS_ListFilteredFilesInternal( const char *path, const char *extens
 					for ( i = 0 ; i < numSysFiles ; i++ ) {
 						// unique the match
 						name = sysFiles[i];
+						if (stripPath && filter) {
+							// Sys_ListFiles also returns directories matching the filter.
+							char fullPath[MAX_OSPATH];
+							struct stat info;
+							Com_sprintf(fullPath, sizeof(fullPath), "%s/%s", netpath, name);
+							if (stat(fullPath, &info) != 0 || (info.st_mode & S_IFMT) != S_IFREG) {
+								continue;
+							}
+						}
 						nfiles = FS_AddFileToList( name, list, nfiles );
 					}
 					Sys_FreeFileList( sysFiles );
@@ -4574,6 +4585,11 @@ void	FS_FilenameCompletion( const char *dir, const char *ext,
 	FS_SortFileList( filenames, nfiles );
 
 	for( i = 0; i < nfiles; i++ ) {
+		// A wildcard may also match backup files such as recording.dm_8.bak.
+		if (filter && (strlen(filenames[i]) <= strlen(ext) || !FS_IsExt(filenames[i], ext, strlen(filenames[i]))
+			|| strpbrk(filenames[i], "\";\r\n"))) {
+			continue;
+		}
 		FS_ConvertPath( filenames[ i ] );
 		Q_strncpyz( filename, filenames[ i ], MAX_STRING_CHARS );
 
