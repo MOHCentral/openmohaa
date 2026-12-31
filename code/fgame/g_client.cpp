@@ -586,6 +586,10 @@ PlayerStart *SelectSpawnPoint(Player *player)
     int          i;
     int          nFound;
 
+    if (g_gametype->integer != GT_SINGLE_PLAYER) {
+        dmManager.RefreshSpawnpoints();
+    }
+
     switch (g_gametype->integer) {
     case GT_SINGLE_PLAYER:
         break;
@@ -605,6 +609,13 @@ PlayerStart *SelectSpawnPoint(Player *player)
         Com_Printf("SelectSpawnPoint: unknown game type '%i'\n", g_gametype->integer);
         spot = player->GetDM_Team()->GetRandomFfaSpawnpoint(player);
         break;
+    }
+
+    // A script may temporarily disable every team start. Keep the match
+    // running without placing a live player at an opposing or disabled start.
+    if (!spot && g_gametype->integer != GT_SINGLE_PLAYER && !player->IsSpectator()) {
+        gi.Printf("No enabled spawnpoint for team %i. Entering spectator mode.\n", player->GetTeam());
+        player->WaitForSpawnpoint();
     }
 
     // find a single player start spot

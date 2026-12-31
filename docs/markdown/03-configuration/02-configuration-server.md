@@ -203,6 +203,23 @@ The name that appears on the server browser. Defaults to `Nameless OpenMoHAA Bat
 
 Keywords, only relevant for server browsing software that handle this value. Not useful for the game client. By default, no keyword is set.
 
+### `sv_kickping`
+
+In-game ping limit in milliseconds. The default `0` disables automatic kicks, as does any
+negative value. For example, `set sv_kickping 200` kicks a remote player whose average
+ping stays above 200 ms for the required number of samples. A ping at or below the limit
+or a lack of acknowledged snapshots clears the count. Bots, loopback and LAN clients are exempt.
+
+### `sv_kickping_grace`
+
+Seconds to wait after a player becomes active on each map before taking the first sample.
+Defaults to `15`. Set to `0` for immediate sampling. Negative values count as zero.
+
+### `sv_kickping_samples`
+
+Consecutive high-ping samples required for a kick. Defaults to `10`, with a minimum of `1`.
+The server takes at most one sample per second, independently of `sv_fps`.
+
 ### `sv_maplist`
 
 The map rotation, delimited by spaces. After the game ends, the server will start the next map in the rotation list. By default, the list is empty, which means the server restarts after the game ends.

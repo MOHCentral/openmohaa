@@ -109,7 +109,9 @@ protected:
     void StuffCommand(Event *ev);
     void KillEnt(Event *ev);
     void GetEntByEntnum(Event *ev); // Added in 2.30
+    void GetMapEntity(Event *ev);
     void RemoveEnt(Event *ev);
+    void RemoveMapEntity(Event *ev);
     void KillClass(Event *ev);
     void RemoveClass(Event *ev);
     void CameraCommand(Event *ev);
@@ -334,7 +336,6 @@ public:
     void StringBytesCopy(Event *ev);
     void Md5File(Event *ev);
     void Md5String(Event *ev);
-    void RegisterEvent(Event *ev);
     void RestoreSound(Event *ev);
     void RemoveArchivedClass(Event *ev);
     void ServerStufftext(Event *ev);
@@ -343,11 +344,12 @@ public:
     void TeamSetScore(Event *ev);
     void TraceDetails(Event *ev);
     void TypeOfVariable(Event *ev);
-    void UnregisterEvent(Event *ev);
     void VisionGetNaked(Event *ev);
     void VisionSetNaked(Event *ev);
     void IsPlayerBot(Event *ev);
 
+    void RegisterEvent(Event *ev);
+    void UnregisterEvent(Event *ev);
     void SubscribeEvent(Event *ev);
     void UnsubscribeEvent(Event *ev);
 

@@ -1132,7 +1132,7 @@ float Level::FrameDecay(float factorAt20Hz) const
 
 void Level::SpawnEntities(char *entities, int svsTime)
 {
-    int         inhibit, radnum = 0, count = 0;
+    int         inhibit, radnum = 0, count = 0, mapEntityNum = 0;
     const char *value;
     SpawnArgs   args;
     Listener   *listener;
@@ -1166,7 +1166,10 @@ void Level::SpawnEntities(char *entities, int svsTime)
     // parse world
     entities     = args.Parse(entities);
     spawn_entnum = ENTITYNUM_WORLD;
-    args.SpawnInternal();
+    listener = args.SpawnInternal();
+    if (listener && listener->isSubclassOf(Entity)) {
+        static_cast<Entity *>(listener)->mapEntityNum = mapEntityNum;
+    }
 
     gi.LoadResource("*147");
 
@@ -1183,6 +1186,8 @@ void Level::SpawnEntities(char *entities, int svsTime)
     inhibit = 0;
 
     for (entities = args.Parse(entities); entities != NULL; entities = args.Parse(entities)) {
+        // Count every BSP entity, including ones filtered out for this game mode.
+        ++mapEntityNum;
         // remove things (except the world) from different skill levels or deathmatch
         spawnflags = 0;
         value      = args.getArg("spawnflags");
@@ -1209,6 +1214,7 @@ void Level::SpawnEntities(char *entities, int svsTime)
 
                 ent         = (Entity *)listener;
                 ent->radnum = radnum;
+                ent->mapEntityNum = mapEntityNum;
 
                 Q_strncpyz(ent->edict->entname, ent->getClassID(), sizeof(ent->edict->entname));
 

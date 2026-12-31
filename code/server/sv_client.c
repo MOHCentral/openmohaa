@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // sv_client.c -- server code for dealing with clients
 
 #include "server.h"
+#include "sv_netlimit.h"
 #include "../gamespy/sv_gamespy.h"
 #include "../qcommon/bg_compat.h"
 
@@ -443,23 +444,13 @@ void SV_DirectConnect( netadr_t from ) {
 	challenge = atoi( Info_ValueForKey( userinfo, "challenge" ) );
 	qport = atoi( Info_ValueForKey( userinfo, "qport" ) );
 
-	// quick reject
-	for (i=0,cl=svs.clients ; i < svs.iNumClients ; i++,cl++) {
-		if ( cl->state == CS_FREE ) {
-			continue;
-		}
-		if ( NET_CompareBaseAdr( from, cl->netchan.remoteAddress )
-			&& ( cl->netchan.qport == qport 
-			|| from.port == cl->netchan.remoteAddress.port ) ) {
-			if (( svs.time - cl->lastConnectTime) 
-				< (sv_reconnectlimit->integer * 1000)) {
-				Com_DPrintf ("%s:reconnect rejected : too soon\n", NET_AdrToString (from));
-				return;
-			}
-			break;
-		}
+	// Changed in OPM: keep the reconnect slot for reuse after challenge validation.
+	newcl = SV_FindReconnectClient( from, qport );
+	if ( newcl && svs.time - newcl->lastConnectTime < sv_reconnectlimit->integer * 1000 ) {
+		Com_DPrintf ("%s:reconnect rejected : too soon\n", NET_AdrToString (from));
+		return;
 	}
-	
+
 	// don't let "ip" overflow userinfo string
 	if ( NET_IsLocalAddress (from) )
 		ip = "localhost";
@@ -525,28 +516,15 @@ void SV_DirectConnect( netadr_t from ) {
 		challengeptr->connected = qtrue;
 	}
 
-	newcl = &temp;
-	Com_Memset (newcl, 0, sizeof(client_t));
+	if ( newcl ) {
+		Com_Printf ("%s:reconnect\n", NET_AdrToString (from));
+		goto gotnewcl;
+	}
 
-	// if there is already a slot for this ip, reuse it
-	for (i=0,cl=svs.clients ; i < svs.iNumClients ; i++,cl++) {
-		if ( cl->state == CS_FREE ) {
-			continue;
-		}
-		if ( NET_CompareBaseAdr( from, cl->netchan.remoteAddress )
-			&& ( cl->netchan.qport == qport 
-			|| from.port == cl->netchan.remoteAddress.port ) ) {
-			Com_Printf ("%s:reconnect\n", NET_AdrToString (from));
-			newcl = cl;
-
-			// this doesn't work because it nukes the players userinfo
-
-//			// disconnect the client from the game first so any flags the
-//			// player might have are dropped
-//			VM_Call( gvm, GAME_CLIENT_DISCONNECT, newcl - svs.clients );
-			//
-			goto gotnewcl;
-		}
+	// Added in OPM: only new slots are subject to the per-IP cap.
+	if ( SV_ConnectionLimitReached( from ) ) {
+		SV_NET_OutOfBandPrint( &svs.netprofile, from, "droperror\nToo many connections from your IP address.\n" );
+		return;
 	}
 
 	// find a client slot
@@ -611,6 +589,7 @@ gotnewcl:
 	// build a new connection
 	// accept the new client
 	// this is the only place a client_t is ever initialized
+	Com_Memset( &temp, 0, sizeof(temp) );
 	*newcl = temp;
 	clientNum = newcl - svs.clients;
 	ent = SV_GentityNum( clientNum );
@@ -722,6 +701,7 @@ void SV_FreeClient(client_t *client)
 #endif
 
 	SV_Netchan_FreeQueue(client);
+	SV_ResetPingKick( client );
 	SV_CloseDownload(client);
 }
 
@@ -909,6 +889,7 @@ void SV_ClientEnterWorld( client_t *client, usercmd_t *cmd ) {
 
 	Com_DPrintf( "Going from CS_PRIMED to CS_ACTIVE for %s\n", client->name );
 	client->state = CS_ACTIVE;
+	SV_ResetPingKick( client );
 
 	// resend all configstrings using the cs commands since these are
 	// no longer sent when the client is CS_PRIMED

@@ -64,6 +64,7 @@ extern cvar_t *sv_rollangle;
 extern cvar_t *sv_cheats;
 extern cvar_t *sv_showbboxes;
 extern cvar_t *sv_showtags;
+extern cvar_t *sv_antistwh;
 
 extern cvar_t *sv_testloc_num;
 extern cvar_t *sv_testloc_secondary;
@@ -351,6 +352,8 @@ extern cvar_t *g_instamsg_allowed;
 extern cvar_t *g_instamsg_minDelay;
 extern cvar_t *g_textmsg_allowed;
 extern cvar_t *g_textmsg_minDelay;
+extern cvar_t *g_chatFilterFile;
+extern cvar_t *g_badchatlimit;
 
 extern cvar_t *g_teambalance;
 

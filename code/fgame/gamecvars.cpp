@@ -59,6 +59,7 @@ cvar_t *sv_rollangle;
 cvar_t *sv_cheats;
 cvar_t *sv_showbboxes;
 cvar_t *sv_showtags;
+cvar_t *sv_antistwh;
 
 cvar_t *sv_testloc_num;
 cvar_t *sv_testloc_secondary;
@@ -314,6 +315,8 @@ cvar_t *g_instamsg_minDelay;
 cvar_t *g_textmsg_allowed;
 // Minimum delay, in milliseconds, between messages
 cvar_t *g_textmsg_minDelay;
+cvar_t *g_chatFilterFile;
+cvar_t *g_badchatlimit;
 
 // Whether or not to prevent teams from being unbalanced
 cvar_t *g_teambalance;
@@ -368,6 +371,7 @@ void CVAR_Init(void)
     sv_drawtrace  = gi.Cvar_Get("sv_drawtrace", "0", 0);
     sv_showbboxes = gi.Cvar_Get("sv_showbboxes", "0", 0);
     sv_showtags   = gi.Cvar_Get("sv_showtags", "0", 0);
+    sv_antistwh   = gi.Cvar_Get("sv_antistwh", "0", 0);
 
     sv_testloc_num       = gi.Cvar_Get("sv_testloc_num", "0", 0);
     sv_testloc_secondary = gi.Cvar_Get("sv_testloc_secondary", "0", 0);
@@ -721,6 +725,8 @@ void CVAR_Init(void)
     g_instamsg_minDelay = gi.Cvar_Get("g_instamsg_minDelay", "1000", 0);
     g_textmsg_allowed   = gi.Cvar_Get("g_textmsg_allowed", "1", 0);
     g_textmsg_minDelay  = gi.Cvar_Get("g_textmsg_minDelay", "1000", 0);
+    g_chatFilterFile    = gi.Cvar_Get("g_chatFilterFile", "chatfilter.cfg", CVAR_PROTECTED);
+    g_badchatlimit      = gi.Cvar_Get("g_badchatlimit", "3", 0);
 
     g_bot_initial_spawn_delay = gi.Cvar_Get("g_bot_initial_spawn_delay", "", 0);
 

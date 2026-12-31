@@ -28,10 +28,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "entity.h"
 #include "consoleevent.h"
 #include "player.h"
+#include "player_feedback.h"
 #include "worldspawn.h"
 #include "weapon.h"
 #include "trigger.h"
 #include "scriptmaster.h"
+#include "scriptthread.h"
 #include "scriptexception.h"
 #include "navigate.h"
 #include "misc.h"
@@ -64,6 +66,9 @@ ScriptDelegate Player::scriptDelegate_disconnecting("player_disconnecting", "The
 ScriptDelegate Player::scriptDelegate_spawned("player_spawned", "The player has spawned");
 ScriptDelegate Player::scriptDelegate_damage("player_damaged", "The player got hit");
 ScriptDelegate Player::scriptDelegate_kill("player_killed", "The player got killed");
+ScriptDelegate Player::scriptDelegate_keypress("player_keypress", "Player and key ID sent with keyp");
+ScriptDelegate Player::scriptDelegate_serverCommand("player_servercommand", "Player, command and arguments sent with scmd");
+ScriptDelegate Player::scriptDelegate_changeTeam("player_changeTeam", "Player and new dmteam name");
 ScriptDelegate Player::scriptDelegate_textMessage("player_textMessage", "The player just sent a text message");
 
 //
@@ -664,6 +669,17 @@ Event EV_Player_WaitForState
     "in the legs or torso.",
     EV_NORMAL
 );
+Event EV_Player_WaitForPlayerState
+(
+    "waitforplayerstate",
+    EV_DEFAULT,
+    "ss",
+    "part state",
+    "Waits until the player's torso or legs enters the exact named state. "
+    "The part must be torso or legs; an already active state returns immediately.",
+    EV_NORMAL,
+    Event::RegistrationOrder::Append
+);
 Event EV_Player_LogStats
 (
     "logstats",
@@ -874,15 +890,7 @@ Event EV_Player_RefreshArenaUI
     "Refresh the arena UI",
     EV_NORMAL
 );
-Event EV_Player_AllowedMaps
-(
-    "allowedmaps",
-    EV_CONSOLE,
-    "I",
-    "page",
-    "List maps allowed for text votes",
-    EV_NORMAL
-);
+extern Event EV_Player_AllowedMaps;
 Event EV_Player_CallVote
 (
     "callvote",
@@ -1138,6 +1146,8 @@ Event EV_Player_StuffText
     "Stuffs text to the player's console",
     EV_NORMAL
 );
+extern Event EV_Player_Keypress;
+extern Event EV_Player_ServerCommand;
 Event EV_Player_DMMessage
 (
     "dmmessage",
@@ -1867,6 +1877,7 @@ CLASS_DECLARATION(Sentient, Player, "player") {
     {&EV_Player_StopWatchingActor,        &Player::StopWatchingActor            },
     {&EV_Player_SetDamageMultiplier,      &Player::SetDamageMultiplier          },
     {&EV_Player_WaitForState,             &Player::WaitForState                 },
+    {&EV_Player_WaitForPlayerState,       &Player::WaitForPlayerState           },
     {&EV_Player_LogStats,                 &Player::LogStats                     },
     {&EV_Player_TakePain,                 &Player::SetTakePain                  },
     {&EV_Player_SkipCinematic,            &Player::SkipCinematic                },
@@ -1920,6 +1931,8 @@ CLASS_DECLARATION(Sentient, Player, "player") {
     {&EV_Player_ObjectiveCount,           &Player::SetObjectiveCount            },
     {&EV_Player_Stats,                    &Player::Stats                        },
     {&EV_Player_StuffText,                &Player::EventStuffText               },
+    {&EV_Player_Keypress,                 &Player::EventKeypress                },
+    {&EV_Player_ServerCommand,            &Player::EventServerCommand           },
     {&EV_Player_DMMessage,                &Player::EventDMMessage               },
     {&EV_Player_IPrint,                   &Player::EventIPrint                  },
     {&EV_SetViewangles,                   &Player::SetViewangles                },
@@ -3524,6 +3537,10 @@ void Player::DoUse(Event *ev)
             Event *event = new Event(EV_Use);
             event->AddListener(this);
 
+            if ((buttons & BUTTON_USE) && hit->entity->IsSubclassOfDoor()) {
+                m_heldDoorUse.DoorUsed();
+            }
+
             hit->entity->ProcessEvent(event);
 
             if (m_pVehicle || m_pTurret) {
@@ -3545,6 +3562,10 @@ void Player::DoUse(Event *ev)
             Event *event = new Event(EV_Use);
             event->AddListener(this);
 
+            if ((buttons & BUTTON_USE) && hit->entity->IsSubclassOfDoor()) {
+                m_heldDoorUse.DoorUsed();
+            }
+
             hit->entity->ProcessEvent(event);
         }
     }
@@ -3559,6 +3580,34 @@ void Player::DoUse(Event *ev)
         } else {
             m_pVehicle->flags &= ~FL_GODMODE;
         }
+    }
+}
+
+void Player::TryHeldDoorUse()
+{
+    if (IsDead() || (g_gametype->integer != GT_SINGLE_PLAYER && IsSpectator())
+        || (edict->r.svFlags & SVF_NOCLIENT) || m_pVehicle || m_pTurret) {
+        return;
+    }
+
+    if (g_protocol >= protocol_e::PROTOCOL_MOHTA_MIN
+        && (buttons & (BUTTON_ATTACKLEFT | BUTTON_ATTACKRIGHT))) {
+        return;
+    }
+
+    int touch[MAX_GENTITIES];
+    const int num = getUseableEntities(touch, MAX_GENTITIES, true);
+    for (int i = 0; i < num; i++) {
+        gentity_t *hit = &g_entities[touch[i]];
+        if (!hit->inuse || !hit->entity || !hit->entity->IsSubclassOfDoor()) {
+            continue;
+        }
+
+        m_heldDoorUse.DoorUsed();
+        Event *event = new Event(EV_Use);
+        event->AddListener(this);
+        hit->entity->ProcessEvent(event);
+        return;
     }
 }
 
@@ -4523,6 +4572,7 @@ void Player::ClientThink(void)
     }
     server_new_buttons |= current_ucmd->buttons & ~buttons;
     buttons = current_ucmd->buttons;
+    m_heldDoorUse.ButtonChanged((buttons & BUTTON_USE) != 0);
 
     if (camera) {
         // Fixed in OPM
@@ -4552,6 +4602,13 @@ void Player::ClientThink(void)
 
         if (new_buttons & BUTTON_USE) {
             DoUse(NULL);
+        }
+        if ((buttons & BUTTON_USE) && m_heldDoorUse.ShouldTry(
+                atoi(Info_ValueForKey(client->pers.userinfo, "cl_holdusedoors")) != 0,
+                (buttons & BUTTON_USE) != 0,
+                (new_buttons & BUTTON_USE) != 0
+            )) {
+            TryHeldDoorUse();
         }
 
         moveresult = MOVERESULT_NONE;
@@ -4751,6 +4808,7 @@ void Player::Think(void)
         // Added in 2.0: Invulnerability and team spawn
         TickInvulnerable();
         TickTeamSpawn();
+        RetrySpawnpoint();
 
         if (deadflag == DEAD_DEAD && level.time > respawn_time) {
             if (dmManager.AllowRespawn() && AllowTeamRespawn()) {
@@ -5130,6 +5188,8 @@ void Player::ResetState(Event *ev)
 {
     movecontrol = MOVECONTROL_LEGS;
     LoadStateTable();
+    // Reset installs both states directly, outside EvaluateState.
+    NotifyStateWaiters(true, true);
 }
 
 void Player::StartPush(void)
@@ -5376,6 +5436,13 @@ void Player::TurnLegs(Event *ev)
     setAngles(angles);
 }
 
+static str PlayerStateWaitName(const char *part, const char *state)
+{
+    str name = state;
+    name.toupper();
+    return str("playerstate:") + part + ":" + name;
+}
+
 void Player::EvaluateState(State *forceTorso, State *forceLegs)
 {
     int           count;
@@ -5406,6 +5473,8 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
     // When the state changes, we reevaluate the state so that if the
     // conditions aren't met in the new state, we don't play one frame of
     // the animation for that state before going to the next state.
+    // A torso transition can replace the legs state before its own evaluation.
+    startstate_Legs  = currentState_Legs;
     startstate_Torso = laststate_Torso = currentState_Torso;
     count                              = 0;
     do {
@@ -5547,7 +5616,7 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
     // When the state changes, we reevaluate the state so that if the
     // conditions aren't met in the new state, we don't play one frame of
     // the animation for that state before going to the next state.
-    startstate_Legs = laststate_Legs = currentState_Legs;
+    laststate_Legs = currentState_Legs;
     if (movecontrol == MOVECONTROL_LEGS) {
         count = 0;
         do {
@@ -5670,6 +5739,51 @@ void Player::EvaluateState(State *forceTorso, State *forceLegs)
 
     // This is so we don't remember pain when we change to a state that has a PAIN condition
     pain = 0;
+
+    NotifyStateWaiters(startstate_Torso != currentState_Torso, startstate_Legs != currentState_Legs);
+}
+
+void Player::NotifyStateWaiters(bool torsoChanged, bool legsChanged)
+{
+    if (!m_NotifyList || (!torsoChanged && !legsChanged)) {
+        return;
+    }
+
+    // Detach both sets before resuming scripts. A torso callback can change the
+    // legs state and register a new wait that must not see the earlier transition.
+    ConList              waiters;
+    Container<const_str> names;
+    auto collect = [&](const char *part, State *state) {
+        const_str name = Director.AddString(PlayerStateWaitName(part, state->getName()));
+        ConList  *list = m_NotifyList->findKeyValue(name);
+        if (list) {
+            UnregisterTargets(name, *list, waiters, names);
+            m_NotifyList->remove(name);
+        }
+    };
+
+    // As in Listener::UnregisterAll, the list is resumed in reverse order.
+    if (legsChanged && currentState_Legs) {
+        collect("legs", currentState_Legs);
+    }
+    if (torsoChanged && currentState_Torso) {
+        collect("torso", currentState_Torso);
+    }
+    if (m_NotifyList->isEmpty()) {
+        delete m_NotifyList;
+        m_NotifyList = NULL;
+        if (!DisableListenerNotify) {
+            StoppedNotify();
+        }
+    }
+
+    SafePtr<Player> self = this;
+    for (int i = waiters.NumObjects(); i > 0; --i) {
+        Listener *thread = waiters.ObjectAt(i);
+        if (thread && !DisableListenerNotify) {
+            thread->StoppedWaitFor(names.ObjectAt(i), !self);
+        }
+    }
 }
 
 void Player::SelectPreviousItem(Event *ev)
@@ -6305,7 +6419,11 @@ void Player::CalcBlend(void)
 
     // Return if we are completely faded in
     if ((level.m_fade_time <= 0) && (level.m_fade_type == fadein)) {
-        client->ps.blend[3] = 0 + damage_alpha;
+        // Scale only the post-decay flash. Preserve the stock blend and fade transitions.
+        client->ps.blend[3] = damage_alpha;
+        if (damage_alpha > 0) {
+            client->ps.blend[3] *= PlayerDamageFlashScale(Info_ValueForKey(client->pers.userinfo, "cl_damageflash"));
+        }
         return;
     }
 
@@ -7437,6 +7555,10 @@ void Player::UpdateStats(void)
             } else if (GetTeam() == TEAM_ALLIES) {
                 vObjectiveLocation = level.m_vAlliedObjectiveLocation;
             }
+            if (g_gametype->integer == GT_TOW) {
+                // Resolve the selected target each frame so moving objectives stay current.
+                g_TOWObjectiveMan.GetCurrentObjectiveLocation(GetTeam(), vObjectiveLocation);
+            }
         } else {
             vObjectiveLocation = level.m_vObjectiveLocation;
         }
@@ -8341,6 +8463,35 @@ void Player::AmmoAmountChanged(Ammo *ammo, int ammo_in_clip)
 void Player::WaitForState(Event *ev)
 {
     waitForState = ev->GetString(1);
+}
+
+void Player::WaitForPlayerState(Event *ev)
+{
+    ScriptThread *thread = Director.CurrentThread();
+    if (!thread) {
+        throw ScriptException("waitforplayerstate requires a script thread.\n");
+    }
+
+    str part = ev->GetString(1);
+    part.tolower();
+    State *current;
+    if (part == "torso") {
+        current = currentState_Torso;
+    } else if (part == "legs") {
+        current = currentState_Legs;
+    } else {
+        throw ScriptException("waitforplayerstate part must be torso or legs.\n");
+    }
+
+    str state = ev->GetString(2);
+    if (!state.length()) {
+        throw ScriptException("waitforplayerstate requires a state name.\n");
+    }
+    if (current && !state.icmp(current->getName())) {
+        return;
+    }
+
+    Register(PlayerStateWaitName(part, state), thread);
 }
 
 void Player::SetDamageMultiplier(Event *ev)
@@ -9322,6 +9473,7 @@ void Player::EquipWeapons_ver8()
 
 void Player::Spectator(void)
 {
+    m_fSpawnpointRetryTime = 0.0f;
     if (!IsSpectator()) {
         respawn_time = level.time + 1.0f;
     }
@@ -9677,16 +9829,28 @@ teamtype_t Player::GetTeam() const
 
 void Player::SetTeam(teamtype_t team)
 {
-    dmManager.JoinTeam(this, team);
+    const teamtype_t previous = dm_team;
+    const bool       joined   = dmManager.JoinTeam(this, team);
 
     if (dm_team == TEAM_SPECTATOR) {
         Spectator();
+    }
+
+    // JoinTeam temporarily clears the old team. Report only the final assignment.
+    if (joined && previous != dm_team
+        && (scriptDelegate_changeTeam.HasListeners() || scriptedEvents[SE_CHANGETEAM].IsRegistered())) {
+        Event *event = new Event;
+        event->AddEntity(this);
+        EventGetDMTeam(event);
+        scriptDelegate_changeTeam.Trigger(this, *event);
+        scriptedEvents[SE_CHANGETEAM].Trigger(event);
     }
 }
 
 void Player::SetDM_Team(DM_Team *team)
 {
-    current_team = team;
+    m_fSpawnpointRetryTime = 0.0f;
+    current_team           = team;
 
     // clear the player's team
     edict->s.eFlags &= ~EF_ANY_TEAM;
@@ -9829,6 +9993,7 @@ void Player::Disconnect(void)
 
     scriptDelegate_disconnecting.Trigger(this, *ev);
     scriptedEvents[SE_DISCONNECTED].Trigger(ev);
+    m_chat = {};
 
     //     if (g_gametype->integer != GT_SINGLE_PLAYER) {
     //         dmManager.RemovePlayer(this);
@@ -10782,7 +10947,7 @@ void Player::EventDMMessage(Event *ev)
             return;
         }
 
-        if (!g_instamsg_allowed->integer) {
+        if (!m_chat.CanTaunt(g_instamsg_allowed->integer != 0)) {
             // Added in OPM
             return;
         }
@@ -10861,6 +11026,10 @@ void Player::EventDMMessage(Event *ev)
                 errorString.c_str(),
                 reasonString.c_str()
             );
+            return;
+        }
+
+        if (m_chat.m_bChatMuted) {
             return;
         }
 
@@ -10993,6 +11162,10 @@ void Player::EventDMMessage(Event *ev)
             || (strstr(client->pers.netname, "/*") && strstr(client->pers.netname, "*/"))) {
             return;
         }
+    }
+
+    if (!bInstaMessage && !G_AllowChat(*this, pStartMessage)) {
+        return;
     }
 
     if (iMode == 0) {
@@ -11538,10 +11711,44 @@ void Player::BeginTempSpectator(void)
     Spectator();
 }
 
+void Player::WaitForSpawnpoint(void)
+{
+    BeginTempSpectator();
+    // Only resume a failed TDM spawn. Round and late-join rules stay in control elsewhere.
+    if (g_gametype->integer == GT_TEAM) {
+        m_fSpawnpointRetryTime = level.time + 0.5f;
+    }
+}
+
+void Player::RetrySpawnpoint()
+{
+    if (!m_fSpawnpointRetryTime || level.time < m_fSpawnpointRetryTime) {
+        return;
+    }
+
+    m_fSpawnpointRetryTime = level.time + 0.5f;
+    if (!m_bTempSpectator || IsDead() || !current_team || !IsPrimaryWeaponValid() || level.intermissiontime
+        || m_fSpawnTimeLeft || !dmManager.AllowRespawn() || !AllowTeamRespawn() || EventPending(EV_Player_Respawn)) {
+        return;
+    }
+
+    // Avoid re-running Init and notifying scripts while all starts are disabled.
+    dmManager.RefreshSpawnpoints();
+    const auto& starts = current_team->m_spawnpoints;
+    for (int i = 1; i <= starts.NumObjects(); i++) {
+        if (!starts.ObjectAt(i)->m_bForbidSpawns) {
+            EndSpectator();
+            PostEvent(EV_Player_Respawn, 0);
+            return;
+        }
+    }
+}
+
 void Player::EndSpectator(void)
 {
-    m_bSpectator     = false;
-    m_bTempSpectator = false;
+    m_fSpawnpointRetryTime = 0.0f;
+    m_bSpectator           = false;
+    m_bTempSpectator       = false;
 
     client->ps.pm_flags &= ~(PMF_SPECTATING | PMF_SPECTATE_FOLLOW);
 }
@@ -12332,6 +12539,7 @@ void Player::AddDeaths(int num)
 
 void Player::ResetClient()
 {
+    m_chat                     = {};
     client->pers.teamnum       = GetTeam();
     client->pers.dm_primary[0] = 0;
 
