@@ -5546,9 +5546,8 @@ void CL_ShutdownUI(void)
     Cmd_RemoveCommand("+statistics");
     Cmd_RemoveCommand("-statistics");
 
-    for (int i = 0; i < hudList.NumObjects(); i++) {
-        hudList.RemoveObjectAt(i);
-    }
+    // Drop all borrowed menu pointers before DeleteAllMenus destroys them.
+    hudList.ClearObjectList();
 
     // Removed in 2.0
     //  Crosshair is now handled by the cgame module
