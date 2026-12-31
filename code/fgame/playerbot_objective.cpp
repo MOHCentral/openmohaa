@@ -22,14 +22,21 @@ later version.
 namespace
 {
 
-    constexpr int searchInterval = 500;
-    constexpr int retryDelay     = 5000;
-    constexpr int aimGracePeriod = 1500;
-    constexpr int useSettleTime  = 250;
+    constexpr int searchInterval    = 500;
+    constexpr int retryDelay        = 5000;
+    constexpr int aimGracePeriod    = 1500;
+    constexpr int useSettleTime     = 250;
+    constexpr int guardMoveInterval = 1000;
 
     bool ObjectivesEnabled()
     {
         static cvar_t *enabled = gi.Cvar_Get("g_bot_objectives", "0", 0);
+        return enabled->integer != 0;
+    }
+
+    bool ObjectiveTeamworkEnabled()
+    {
+        static cvar_t *enabled = gi.Cvar_Get("g_bot_objective_teamwork", "0", 0);
         return enabled->integer != 0;
     }
 
@@ -117,7 +124,9 @@ void BotController::ClearObjectiveGoal()
     ReleaseObjectiveUse();
     objective.bomb          = nullptr;
     objective.trigger       = nullptr;
+    objective.role          = ObjectiveGoal::Role::Unassigned;
     objective.readyAt       = 0;
+    objective.nextGuardMove = 0;
     objective.requestedPath = false;
     objective.wantsUse      = false;
     objective.nextSearch    = level.inttime + searchInterval;
@@ -139,6 +148,7 @@ void BotController::ResetObjectiveGoal()
 bool BotController::CheckCondition_Objective()
 {
     objective.wantsUse = false;
+    const bool teamwork = ObjectiveTeamworkEnabled();
 
     if (!ObjectivesEnabled() || g_gametype->integer != GT_OBJECTIVE || !dmManager.RoundActive()) {
         ResetObjectiveGoal();
@@ -161,26 +171,73 @@ bool BotController::CheckCondition_Objective()
         // The attack state owns movement until combat ends.
         objective.readyAt       = 0;
         objective.requestedPath = false;
+        if (objective.role == ObjectiveGoal::Role::Interact) {
+            objective.role = ObjectiveGoal::Role::Unassigned;
+        }
         return false;
     }
 
     const bool planting = team == plantingTeam;
-    if (IsEligibleBomb(objective.bomb, planting) && IsUseTrigger(objective.trigger)
-        && objective.trigger->TargetName() == BombTriggerName(objective.bomb)) {
-        return true;
-    }
-
-    if (objective.bomb || objective.trigger || objective.requestedPath || objective.holdingUse) {
+    if (HasValidObjectiveGoal(planting)) {
+        const bool guarding = objective.role == ObjectiveGoal::Role::Guard;
+        const bool claimed  = teamwork && TeammateClaimsObjective(objective.trigger);
+        if (!guarding && !claimed) {
+            objective.role = ObjectiveGoal::Role::Interact;
+            return true;
+        }
+        if (!guarding || !claimed) {
+            ClearObjectiveGoal();
+            objective.nextSearch = level.inttime;
+        }
+    } else if (objective.bomb || objective.trigger || objective.requestedPath || objective.holdingUse) {
         ClearObjectiveGoal();
     }
 
     if (level.inttime >= objective.nextSearch) {
-        FindObjectiveGoal(planting);
+        FindObjectiveGoal(planting, teamwork);
     }
     return objective.bomb;
 }
 
-void BotController::FindObjectiveGoal(bool planting)
+bool BotController::HasValidObjectiveGoal(bool planting) const
+{
+    return IsEligibleBomb(objective.bomb, planting) && IsUseTrigger(objective.trigger)
+        && objective.trigger->TargetName() == BombTriggerName(objective.bomb);
+}
+
+bool BotController::TeammateClaimsObjective(Entity *trigger) const
+{
+    const auto& controllers = botManager.getControllerManager().getControllers();
+    const bool  hasClaim    = objective.role == ObjectiveGoal::Role::Interact && objective.trigger == trigger;
+    const bool  planting    = objective.team == objective.plantingTeam;
+
+    for (int i = 1; i <= controllers.NumObjects(); ++i) {
+        const BotController *teammate = controllers.ObjectAt(i);
+        if (teammate == this || teammate->objective.role != ObjectiveGoal::Role::Interact
+            || teammate->objective.trigger != trigger || teammate->objective.team != objective.team
+            || teammate->objective.plantingTeam != objective.plantingTeam || teammate->m_iAttackTime) {
+            continue;
+        }
+
+        Player *player = teammate->getControlledEntity();
+        if (!player || !player->edict->inuse || player->GetTeam() != objective.team || player->IsDead()
+            || player->IsSpectator() || !teammate->HasValidObjectiveGoal(planting)) {
+            continue;
+        }
+
+        // Enabling teamwork mid-round can expose overlapping goals. Keep the
+        // bot already holding Use, then break ties by entity number.
+        const bool teammateHasPriority = teammate->objective.holdingUse != objective.holdingUse
+                                           ? teammate->objective.holdingUse
+                                           : player->entnum < controlledEnt->entnum;
+        if (!hasClaim || teammateHasPriority) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void BotController::FindObjectiveGoal(bool planting, bool teamwork)
 {
     objective.nextSearch = level.inttime + searchInterval;
     auto& retries        = objective.retries;
@@ -193,7 +250,10 @@ void BotController::FindObjectiveGoal(bool planting)
         retries.end()
     );
 
-    float bestDistance = 0;
+    Entity *bestBomb     = nullptr;
+    Entity *bestTrigger  = nullptr;
+    float   bestDistance = 0;
+    bool    guarding     = false;
     for (Entity *bomb = G_NextEntity(nullptr); bomb; bomb = G_NextEntity(bomb)) {
         if (!IsEligibleBomb(bomb, planting)) {
             continue;
@@ -211,19 +271,35 @@ void BotController::FindObjectiveGoal(bool planting)
             continue;
         }
 
+        const bool  claimed  = teamwork && TeammateClaimsObjective(trigger);
         const float distance = (trigger->origin - controlledEnt->origin).lengthSquared();
-        if (!objective.bomb || distance < bestDistance) {
-            objective.bomb    = bomb;
-            objective.trigger = trigger;
-            bestDistance      = distance;
+        if (bestBomb && ((claimed && !guarding) || (claimed == guarding && distance >= bestDistance))) {
+            continue;
         }
+        bestBomb     = bomb;
+        bestTrigger  = trigger;
+        bestDistance = distance;
+        guarding     = claimed;
     }
 
-    if (objective.bomb && ObjectiveDebug()) {
+    if (bestBomb && bestBomb == objective.bomb && bestTrigger == objective.trigger
+        && guarding == (objective.role == ObjectiveGoal::Role::Guard)) {
+        return;
+    }
+
+    ClearObjectiveGoal();
+    if (!bestBomb) {
+        return;
+    }
+    objective.bomb    = bestBomb;
+    objective.trigger = bestTrigger;
+    objective.role    = guarding ? ObjectiveGoal::Role::Guard : ObjectiveGoal::Role::Interact;
+
+    if (ObjectiveDebug()) {
         gi.Printf(
             "bot objective: %s %s %s (%.0f units away)\n",
             controlledEnt->client->pers.netname,
-            planting ? "plant" : "defuse",
+            guarding ? "guard" : (planting ? "plant" : "defuse"),
             objective.bomb->TargetName().c_str(),
             sqrt(bestDistance)
         );
@@ -242,6 +318,11 @@ void BotController::State_Objective()
     Entity *trigger = objective.trigger;
 
     m_botCmd.buttons &= ~(BUTTON_ATTACKLEFT | BUTTON_ATTACKRIGHT);
+
+    if (objective.role == ObjectiveGoal::Role::Guard) {
+        State_ObjectiveGuard();
+        return;
+    }
 
     if (objective.holdingUse && level.inttime >= objective.holdUntil) {
         if (ObjectiveDebug()) {
@@ -302,6 +383,41 @@ void BotController::State_Objective()
         }
         RetryObjectiveGoal();
     }
+}
+
+void BotController::State_ObjectiveGuard()
+{
+    const Vector site            = objective.trigger->origin;
+    const Vector offset          = controlledEnt->origin - site;
+    const float  distanceSquared = offset.lengthXYSquared();
+    const float  clearance       = std::max(64.0f, BombSetting("bomb_use_distance", 128) + 32);
+    const float  guardRange      = clearance + 160;
+    const bool   sameFloor       = fabs(offset.z) <= 96;
+    const bool   tooClose        = sameFloor && distanceSquared < Square(clearance);
+
+    if (!controlledEnt->GetLadder() && sameFloor && !tooClose && distanceSquared <= Square(guardRange)) {
+        if (objective.requestedPath) {
+            movement.ClearMove();
+            objective.requestedPath = false;
+        }
+        m_botCmd.upmove = 0;
+        rotation.AimAt(controlledEnt->centroid + Vector(offset.x, offset.y, 0));
+        CheckReload();
+        return;
+    }
+
+    const bool siteMoved = (objective.destination - site).lengthSquared() > Square(32);
+    if (level.inttime >= objective.nextGuardMove && (!objective.requestedPath || movement.MoveDone() || siteMoved)) {
+        if (tooClose) {
+            movement.AvoidPath(site, clearance + 32);
+        } else {
+            movement.MoveNear(site, guardRange - 32);
+        }
+        objective.destination   = site;
+        objective.requestedPath = true;
+        objective.nextGuardMove = level.inttime + guardMoveInterval;
+    }
+    AimAtAimNode();
 }
 
 bool BotController::ApplyObjectiveUse(bool wasHoldingUse)
