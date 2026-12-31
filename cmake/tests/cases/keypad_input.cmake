@@ -1,0 +1,6 @@
+if(BUILD_CLIENT AND NOT EMSCRIPTEN)
+    add_executable(test_sdl_keypad ${CMAKE_SOURCE_DIR}/tests/test_sdl_keypad.c)
+    target_include_directories(test_sdl_keypad PRIVATE ${SDL2_INCLUDE_DIRS})
+    add_test(NAME test_sdl_keypad COMMAND test_sdl_keypad)
+    set_tests_properties(test_sdl_keypad PROPERTIES TIMEOUT 15)
+endif()

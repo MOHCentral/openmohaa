@@ -58,6 +58,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <algorithm>
 
 DataNode                          *Event::DataNodeList = NULL;
+DataNode                         **Event::DataNodeTail = &Event::DataNodeList;
 con_map<Event *, EventDef>         Event::eventDefList;
 con_arrayset<command_t, command_t> Event::commandList;
 
@@ -2166,6 +2167,7 @@ void Event::LoadEvents()
 
         delete DataNodeList;
     }
+    DataNodeTail = &DataNodeList;
 }
 
 /*
@@ -2199,7 +2201,8 @@ Event::Event(
     const char *formatspec,
     const char *argument_names,
     const char *documentation,
-    uchar       type
+    uchar       type,
+    RegistrationOrder order
 )
 {
     DataNode *node = new DataNode();
@@ -2211,8 +2214,19 @@ Event::Event(
     node->argument_names = argument_names;
     node->documentation  = documentation;
     node->type           = type;
-    node->next           = DataNodeList;
-    DataNodeList         = node;
+
+    // Savegames store event IDs. Append new events without renumbering existing ones.
+    if (order == RegistrationOrder::Append) {
+        node->next = NULL;
+        *DataNodeTail = node;
+        DataNodeTail = &node->next;
+    } else {
+        node->next = DataNodeList;
+        DataNodeList = node;
+        if (!node->next) {
+            DataNodeTail = &node->next;
+        }
+    }
 
     fromScript  = false;
     dataSize    = 0;

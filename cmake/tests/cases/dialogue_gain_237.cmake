@@ -1,0 +1,4 @@
+add_executable(test_dialogue_gain_237 ${CMAKE_SOURCE_DIR}/tests/test_dialogue_gain_237.cpp)
+target_compile_features(test_dialogue_gain_237 PRIVATE cxx_std_17)
+add_test(NAME test_dialogue_gain_237 COMMAND test_dialogue_gain_237)
+set_tests_properties(test_dialogue_gain_237 PROPERTIES TIMEOUT 15)
