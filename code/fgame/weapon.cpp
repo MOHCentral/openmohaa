@@ -36,6 +36,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "specialfx.h"
 #include "actor.h"
 #include "weaputils.h"
+#include "anti_stwh.h"
 #include "player.h"
 #include "vehicleturret.h"
 #include "debuglines.h"
@@ -1526,6 +1527,11 @@ void Weapon::Shoot(Event *ev)
                     vSpread = (bulletspreadmax[mode] + bulletspread[mode]) * 0.5f;
                 }
 
+                // FakeBulletAttack has no weapon argument, so check here while we can identify turrets.
+                if (AntiSTWH::BlockShot(owner, this, pos)) {
+                    break;
+                }
+
                 FakeBulletAttack(
                     pos,
                     vBarrel,
@@ -2751,6 +2757,7 @@ qboolean Weapon::SetWeaponAnim(const char *anim, Event *ev)
         return qfalse;
     }
 
+    const int activeAnim = edict->s.frameInfo[m_iAnimSlot].index;
     StopAnimating(m_iAnimSlot);
     RestartAnimSlot(m_iAnimSlot);
 
@@ -2758,7 +2765,11 @@ qboolean Weapon::SetWeaponAnim(const char *anim, Event *ev)
 
     edict->s.frameInfo[m_iAnimSlot].index = idleanim;
     m_iAnimSlot                           = (m_iAnimSlot + 1) % MAX_WEAPON_ANIM_SLOTS;
-    edict->s.frameInfo[m_iAnimSlot].index = idleanim;
+
+    // NewAnim compares against the destination slot before running entry commands.
+    // Preserve real transitions to idle (e.g. showing a reloaded grenade), but
+    // keep restarting non-idle actions such as consecutive shots from idle.
+    edict->s.frameInfo[m_iAnimSlot].index = animnum == idleanim ? activeAnim : idleanim;
 
     if (ev) {
         NewAnim(animnum, ev, m_iAnimSlot);

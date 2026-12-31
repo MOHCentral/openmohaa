@@ -1,0 +1,4 @@
+add_executable(test_connectionless_print ${CMAKE_SOURCE_DIR}/tests/test_connectionless_print.cpp)
+target_compile_features(test_connectionless_print PRIVATE cxx_std_17)
+add_test(NAME test_connectionless_print COMMAND test_connectionless_print)
+set_tests_properties(test_connectionless_print PROPERTIES TIMEOUT 15)

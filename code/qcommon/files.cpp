@@ -29,14 +29,16 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 
+#include <cerrno>
 #include "q_shared.h"
 #include "qcommon.h"
 #include "unzip.h"
 
+#include <errno.h>
+
 #ifndef _WIN32
 #   include <sys/types.h>
 #   include <sys/stat.h>
-#   include <errno.h>
 #   include <dirent.h>
 #endif
 
@@ -893,16 +895,17 @@ fileHandle_t FS_BaseDir_FOpenFileWrite_HomeState( const char *filename ) {
 
 /*
 ===========
-FS_BaseDir_FOpenFileRead
+FS_BaseDir_FOpenFileReadInternal
 
 Search for a file somewhere below the home path then base path
-in that order
+in that order, optionally checking a preferred path first.
 ===========
 */
-long FS_BaseDir_FOpenFileRead(const char *filename, fileHandle_t *fp)
+static long FS_BaseDir_FOpenFileReadInternal(const char *filename, fileHandle_t *fp, const cvar_t *preferredPath)
 {
 	char *ospath;
-	fileHandle_t f = 0;
+	fileHandle_t f;
+	qboolean openError = qfalse;
 
 	if ( !fs_searchpaths ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
@@ -916,10 +919,10 @@ long FS_BaseDir_FOpenFileRead(const char *filename, fileHandle_t *fp)
 	// don't let sound stutter
 	S_ClearSoundBuffer();
 
-	for(int i = 0; i < ARRAY_LEN( fs_pathVars ) && !fsh[f].handleFiles.file.o; i++) {
-		const cvar_t *pathVar = fs_pathVars[i];
+	for(int i = preferredPath ? -1 : 0; i < (int)ARRAY_LEN(fs_pathVars); i++) {
+		const cvar_t *pathVar = i < 0 ? preferredPath : fs_pathVars[i];
 
-		if (!pathVar || !pathVar->string[0]) {
+		if (!pathVar || !pathVar->string[0] || (i >= 0 && pathVar == preferredPath)) {
 			continue;
 		}
 
@@ -930,23 +933,45 @@ long FS_BaseDir_FOpenFileRead(const char *filename, fileHandle_t *fp)
 			Com_Printf( "FS_BaseDir_FOpenFileRead (%s): %s\n", pathVar->name, ospath );
 		}
 
+		if (preferredPath) {
+			// Sys_FOpen can reject a path without setting errno.
+			errno = 0;
+		}
 		fsh[f].handleFiles.file.o = Sys_FOpen( ospath, "rb" );
 		fsh[f].handleSync = qfalse;
+
+		if (fsh[f].handleFiles.file.o) {
+			long length = FS_filelength(f);
+			*fp = f;
+			if (preferredPath && length < 0) {
+				FS_FCloseFile(f);
+				*fp = 0;
+				return FS_BASEDIR_READ_ERROR;
+			}
+			return length;
+		}
+
+		if (preferredPath && errno != ENOENT) {
+			openError = qtrue;
+			if (i < 0) {
+				break; // A preferred file that cannot be opened must not fall back.
+			}
+		}
 	}
 
-	if (!fsh[f].handleFiles.file.o)
-	{
-		f = 0;
-	}
-
-	*fp = f;
-	if (f) {
-		return FS_filelength(f);
-	}
-
-	return -1;
+	*fp = 0;
+	return openError ? FS_BASEDIR_READ_ERROR : FS_BASEDIR_READ_NOT_FOUND;
 }
 
+long FS_BaseDir_FOpenFileRead(const char *filename, fileHandle_t *fp)
+{
+	return FS_BaseDir_FOpenFileReadInternal(filename, fp, NULL);
+}
+
+long FS_BaseDir_FOpenFileRead_PreferHomeState(const char *filename, fileHandle_t *fp)
+{
+	return FS_BaseDir_FOpenFileReadInternal(filename, fp, fs_homestatepath);
+}
 
 /*
 ===========
@@ -1106,6 +1131,37 @@ FS_FOpenFileWrite_HomeConfig
 fileHandle_t FS_FOpenFileWrite_HomeConfig( const char *filename ) {
 	return FS_OSPath_FOpenFileWrite(
 		FS_BuildOSPath(fs_homeconfigpath->string, fs_gamedir, filename), filename);
+}
+
+/* Read only from the current game's home config directory, never a pak or
+ * another search path. Used for private, opt-in console history. */
+long FS_FOpenFileRead_HomeConfig( const char *filename, fileHandle_t *file ) {
+	fileHandle_t f;
+	const char *ospath;
+
+	*file = 0;
+	if ( !fs_searchpaths ) {
+		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
+	}
+	if ( !filename || !*filename || filename[0] == '/' || filename[0] == '\\'
+		 || strstr( filename, ".." ) || strstr( filename, "::" ) ) {
+		return FS_HOMECONFIG_READ_ERROR;
+	}
+
+	f = FS_HandleForFile();
+	fsh[f].zipFile = qfalse;
+	Q_strncpyz( fsh[f].name, filename, sizeof( fsh[f].name ) );
+	ospath = FS_BuildOSPath(fs_homeconfigpath->string, fs_gamedir, filename);
+	errno = 0;
+	fsh[f].handleFiles.file.o = Sys_FOpen(ospath, "rb");
+	fsh[f].handleSync = qfalse;
+	if ( !fsh[f].handleFiles.file.o ) {
+		const int error = errno;
+		Com_Memset( &fsh[f], 0, sizeof( fsh[f] ) );
+		return error == ENOENT ? FS_HOMECONFIG_NOT_FOUND : FS_HOMECONFIG_READ_ERROR;
+	}
+	*file = f;
+	return FS_filelength(f);
 }
 
 /*

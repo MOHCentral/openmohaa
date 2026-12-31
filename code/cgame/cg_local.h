@@ -290,6 +290,12 @@ extern "C" {
         // zoom key
         float zoomSensitivity;
 
+        // Client-only zoom artwork cache, reset with cg on each level load.
+        int       zoomOverlayType;
+        float     zoomOverlayAlpha;
+        char      zoomOverlayItem[MAX_QPATH];
+        qhandle_t customZoomOverlayShader;
+
         // information screen text during loading
         qboolean bIntermissionDisplay;
 
@@ -361,6 +367,7 @@ extern "C" {
         qhandle_t     pausedShader;
         qhandle_t     levelExitShader;
         qhandle_t     zoomOverlayShader;
+        qhandle_t     cameraOverlayShader;
         qhandle_t     kar98TopOverlayShader;
         qhandle_t     kar98BottomOverlayShader;
         qhandle_t     binocularsOverlayShader;
@@ -475,10 +482,13 @@ extern "C" {
     extern cvar_t *cg_hitmessages;
     extern cvar_t *cg_acidtrip;
     extern cvar_t *cg_hud;
+    extern cvar_t *ui_hud_scale;
     extern cvar_t *cg_huddraw_force;
     extern cvar_t *cg_drawsvlag;
     extern cvar_t *cg_crosshair;
     extern cvar_t *cg_crosshair_friend;
+    extern cvar_t *cg_crosshair_size;
+    extern cvar_t *cg_crosshair_friend_size;
     extern cvar_t *ui_crosshair;
     extern cvar_t *vm_offset_max;
     extern cvar_t *vm_offset_speed;

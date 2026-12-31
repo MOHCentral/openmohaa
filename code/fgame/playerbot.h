@@ -27,6 +27,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "navigate.h"
 #include "navigation_path.h"
 
+#include <vector>
+
 #define MAX_BOT_FUNCTIONS 5
 
 typedef struct nodeAttract_s {
@@ -35,6 +37,8 @@ typedef struct nodeAttract_s {
 } nodeAttract_t;
 
 class BotController;
+class BotRotation;
+class FuncLadder;
 
 class BotMovement
 {
@@ -44,7 +48,8 @@ public:
 
     void SetControlledEntity(Player *newEntity);
 
-    void MoveThink(usercmd_t& botcmd);
+    void MoveThink(usercmd_t& botcmd, BotRotation& rotation);
+    bool ShouldAvoidLadder(const Entity *ladder) const;
 
     void AvoidPath(
         Vector vPos,
@@ -66,6 +71,7 @@ public:
     Vector GetCurrentPathDirection() const;
 
 private:
+    void   MoveOnLadder(FuncLadder *ladder, usercmd_t& botcmd, BotRotation& rotation);
     Vector CalculateDir(const Vector& delta) const;
     Vector CalculateRelativeWishDirection(const Vector& dir) const;
     void   CheckAttractiveNodes();
@@ -102,6 +108,20 @@ private:
     int    m_iLastBlockTime;
     int    m_iTempAwayState;
     bool   m_bPathing;
+
+    enum class LadderMove {
+        Climbing,
+        Backtracking,
+        Jumping
+    };
+
+    SafePtr<Entity> m_pLadder;
+    SafePtr<Entity> m_pFailedLadder;
+    LadderMove      m_ladderMove            = LadderMove::Climbing;
+    bool            m_bClimbUp              = false;
+    float           m_fLadderProgressHeight = 0.0f;
+    int             m_iLadderProgressTime   = 0;
+    int             m_iLadderRetryTime      = 0;
 
     ///
     /// Collision detection
@@ -185,6 +205,27 @@ private:
     SafePtr<Sentient> m_pEnemy;
     int               m_iEnemyEyesTag;
 
+    struct ObjectiveGoal {
+        struct Retry {
+            SafePtr<Entity> bomb;
+            int             until;
+        };
+
+        SafePtr<Entity>    bomb;
+        SafePtr<Entity>    trigger;
+        std::vector<Retry> retries;
+        teamtype_t         team         = TEAM_NONE;
+        teamtype_t         plantingTeam = TEAM_NONE;
+        Vector             destination{0, 0, 0};
+        int                nextSearch      = 0;
+        int                waitForAimUntil = 0;
+        int                readyAt         = 0;
+        int                holdUntil       = 0;
+        bool               requestedPath   = false;
+        bool               wantsUse        = false;
+        bool               holdingUse      = false;
+    } objective;
+
     // Input
     usercmd_t  m_botCmd;
     usereyes_t m_botEyes;
@@ -208,6 +249,7 @@ private:
     Weapon *FindWeaponWithAmmo(void);
     Weapon *FindMeleeWeapon(void);
     void    UseWeaponWithAmmo(void);
+    void    ChoosePrimaryWeapon(void);
 
     void CheckUse(void);
     bool CheckWindows(void);
@@ -234,6 +276,7 @@ private:
     void        State_BeginAttack(void);
     void        State_EndAttack(void);
     void        State_Attack(void);
+    void        State_AttackGrenade(Weapon& weapon);
     bool        IsValidEnemy(Sentient *sent) const;
 
     static void InitState_Grenade(botfunc_t *func);
@@ -249,6 +292,16 @@ private:
     void        State_Weapon(void);
 
     void CheckStates(void);
+
+    static void InitState_Objective(botfunc_t *func);
+    bool        CheckCondition_Objective(void);
+    void        State_Objective(void);
+    void        FindObjectiveGoal(bool planting);
+    void        ClearObjectiveGoal(void);
+    void        ResetObjectiveGoal(void);
+    void        RetryObjectiveGoal(void);
+    bool        ApplyObjectiveUse(bool wasHoldingUse);
+    void        ReleaseObjectiveUse(void);
 
 public:
     CLASS_PROTOTYPE(BotController);

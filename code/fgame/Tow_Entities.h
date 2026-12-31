@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #pragma once
 
 #include "Entities.h"
+#include "tow_compass_selection.h"
 
 #define TOWOBJECTIVE_SPAWNFLAG_NO_RESPAWN 2
 
@@ -41,6 +42,7 @@ public:
     CLASS_PROTOTYPE(TOWObjective);
 
     TOWObjective();
+    ~TOWObjective() override;
 
     void SetController(Event *ev);
     void GetController(Event *ev);
@@ -59,6 +61,7 @@ class TOWObjectiveMan
 {
 private:
     Container<TOWObjective *> m_towObjectives;
+    TowCompassSelection<SafePtr<TOWObjective>, Vector> m_currentObjectives;
     int                       m_iNumAlliesObjectives;
     int                       m_iNumAxisObjectives;
 
@@ -67,6 +70,10 @@ public:
 
     void Reset();
     void AddObjective(TOWObjective *objective);
+    void RemoveObjective(TOWObjective *objective);
+    void SetCurrentObjective(TOWObjective *objective, int team);
+    void ClearCurrentObjective(int team);
+    bool GetCurrentObjectiveLocation(int team, Vector& location) const;
     void TakeOverObjective(eController controller, eController controllingTeam);
 };
 

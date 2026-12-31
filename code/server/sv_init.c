@@ -27,43 +27,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../gamespy/sv_gamespy.h"
 
 static char last_mapname[ MAX_QPATH ];
-static int g_iSvsTimeFixupCount;
-static int *g_piSvsTimeFixups[ 2048 ];
-
-/*
-===============
-SV_ClearSvsTimeFixups
-===============
-*/
-void SV_ClearSvsTimeFixups( void )
-{
-	g_iSvsTimeFixupCount = 0;
-}
-
-/*
-===============
-SV_FinishSvsTimeFixups
-===============
-*/
-void SV_FinishSvsTimeFixups( void )
-{
-	int i;
-	for( i = 0; i < g_iSvsTimeFixupCount; i++ )
-	{
-		*g_piSvsTimeFixups[ i ] = svs.time;
-	}
-	SV_ClearSvsTimeFixups();
-}
-
-/*
-===============
-SV_AddSvsTimeFixup
-===============
-*/
-void SV_AddSvsTimeFixup( int *piTime )
-{
-	g_piSvsTimeFixups[ g_iSvsTimeFixupCount++ ] = piTime;
-}
 
 void SV_SendConfigstring( client_t *client, int index );
 
@@ -140,6 +103,13 @@ char *SV_GetConfigstring( int index )
 	return buffer;
 }
 
+static void SV_WarnSoundTableFull( const char *name ) {
+	if( !sv.soundOverflowWarned ) {
+		Com_Printf( "WARNING: SV_SoundIndex: sound table full, skipping new sounds (first: %s)\n", name );
+		sv.soundOverflowWarned = qtrue;
+	}
+}
+
 /*
 ================
 SV_FindIndex
@@ -189,6 +159,12 @@ int SV_FindIndex( const char *name, int start, int max, qboolean create ) {
 	}
 
 	if( result == max ) {
+		// Sound indices occupy nine bits on the wire. Keep the existing
+		// mappings valid for queued sounds and loops when the table fills.
+		if( start == CS_SOUNDS ) {
+			SV_WarnSoundTableFull( name );
+			return 0;
+		}
 		Com_Error( 1, "SV_FindIndex: overflow  max%d create%d  name %s", max, create, name );
 	}
 
@@ -357,6 +333,11 @@ void SV_SetUserinfo( int index, const char *val ) {
 		val = "";
 	}
 
+	// Game-side overrides must keep the same private-field boundary.
+	char userinfo[MAX_INFO_STRING];
+	Q_strncpyz(userinfo, val, sizeof(userinfo));
+	SV_StripNamePassword(userinfo);
+	val = userinfo;
 	Q_strncpyz( svs.clients[index].userinfo, val, sizeof( svs.clients[ index ].userinfo ) );
 	Q_strncpyz( svs.clients[index].name, Info_ValueForKey( val, "name" ), sizeof(svs.clients[index].name) );
 }
@@ -573,6 +554,8 @@ void SV_ClearServer(void) {
 			Z_Free( sv.configstrings[i] );
 		}
 	}
+	// A temporary sound from the old map must not expire a newly reused slot.
+	Com_Memset( svs.nonpvs_sound_cache, 0, sizeof(svs.nonpvs_sound_cache) );
 	Com_Memset (&sv, 0, sizeof(sv));
 	sv.frameTime = 1.0 / SV_FrameRate();
 }
@@ -896,6 +879,7 @@ void SV_SpawnServer( const char *server, qboolean loadgame, qboolean restart, qb
 						// when we get the next packet from a connected client,
 						// the new gamestate will be sent
 						svs.clients[ i ].state = CS_CONNECTED;
+						SV_ResetPingKick( &svs.clients[ i ] );
 					}
 				}
 				else
@@ -984,6 +968,12 @@ void SV_SpawnServer( const char *server, qboolean loadgame, qboolean restart, qb
 					// this generally shouldn't happen, because the client
 					// was connected before the level change
 					SV_DropClient( &svs.clients[ i ], denied );
+				} else if ( SV_AAPureClientNeedsCheck( &svs.clients[ i ] ) ) {
+					// Queue a gamestate with the new server ID before this
+					// connection can enter. Downloads finish on the old ID.
+					svs.clients[ i ].state = CS_CONNECTED;
+					svs.clients[ i ].gamestateMessageNum = -1;
+					SV_SetConfigstring( CS_SYSTEMINFO, Cvar_InfoString_Big( CVAR_SYSTEMINFO ) );
 				} else {
 					// send the client's last usercmd
 					SV_ClientEnterWorld( &svs.clients[ i ], &svs.clients[ i ].lastUsercmd );
@@ -1092,6 +1082,7 @@ void SV_Init (void)
 	sv_dlRate = Cvar_Get("sv_dlRate", "100", CVAR_ARCHIVE | CVAR_SERVERINFO);
 	sv_minPing = Cvar_Get( "sv_minPing", "0", CVAR_ARCHIVE | CVAR_SERVERINFO );
 	sv_maxPing = Cvar_Get( "sv_maxPing", "0", CVAR_ARCHIVE | CVAR_SERVERINFO );
+	SV_InitPingKick();
 	// Flood protect causes some annoyance like when trying to reload the weapon while checking scores
 	// so it's disabled by default.
 
@@ -1133,6 +1124,8 @@ void SV_Init (void)
 		sv_master[index] = Cvar_Get(va("sv_master%d", index + 1), "", CVAR_ARCHIVE);
 
 	sv_reconnectlimit = Cvar_Get ("sv_reconnectlimit", "3", 0);
+	sv_maxconnperip = Cvar_Get ("sv_maxconnperip", "0", 0);
+	sv_remotetoolip = Cvar_Get ("sv_remotetoolip", "", 0);
 	sv_showloss = Cvar_Get ("sv_showloss", "0", 0);
 	sv_padPackets = Cvar_Get ("sv_padPackets", "0", 0);
 	sv_killserver = Cvar_Get ("sv_killserver", "0", 0);
@@ -1150,6 +1143,7 @@ void SV_Init (void)
 	sv_strictAuth = Cvar_Get ("sv_strictAuth", "1", CVAR_ARCHIVE );
 #endif
 	sv_banFile = Cvar_Get("sv_banFile", "serverbans.dat", CVAR_ARCHIVE);
+	SV_NameFilterInit();
 
     // Added in OPM
     sv_logContext = Cvar_Get("sv_logContext", "1", 0);
@@ -1303,25 +1297,10 @@ int SV_PVSSoundIndex( const char *name, qboolean streamed )
 	}
 
 	if( i == max ) {
-		int found = 0;
-
-		// Remove existing sound indexes
-		for (i = 1; i < max; i++) {
-			if (svs.nonpvs_sound_cache[i].inUse) {
-				if (!found) {
-					found = i;
-				}
-
-				svs.nonpvs_sound_cache[i].inUse = qfalse;
-				SV_SetConfigstring(CS_SOUNDS + i, NULL);
-			}
-		}
-
-		if (!found) {
-			return 0;
-		}
-
-		i = found;
+		// Temporary slots may still be referenced by this frame. Let
+		// SV_CleanupNonPVSSound release them after their normal lifetime.
+		SV_WarnSoundTableFull( name );
+		return 0;
 	}
 
 	svs.nonpvs_sound_cache[i].inUse = qtrue;

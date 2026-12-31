@@ -29,8 +29,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/q_version.h"
 
 #include "cl_ui.h"
+#include "../uilib/uilistctrl_geometry.h"
 #include "cl_loading_mapname.h"
 #include "cl_uigamespy.h"
+#include "../qcommon/hud_layout.h"
 
 #include <chrono>
 
@@ -121,6 +123,8 @@ cvar_t        *ui_gmboxspam;
 cvar_t        *ui_debugload;
 cvar_t        *sound_overlay;
 cvar_t        *ui_compass_scale;
+static cvar_t *ui_hud_scale;
+static float   ui_appliedHudScale = -1.0f;
 
 static intro_stage_t intro_stage;
 static char          server_mapname[MAX_QPATH];
@@ -1221,6 +1225,11 @@ static UIRect2D getDefaultGMBoxRectangle(void)
         height = y;
     }
 
+    // Keep game notifications below the compass as its menu grows.
+    if (ui_hud_scale && ui_hud_scale->value > 1.0f) {
+        height = Q_max(height, hud_layout::Scaled(120.0f * uid.scaleRes[1], ui_hud_scale->value));
+    }
+
     return UIRect2D(20.0f, height, (getScreenWidth() - 20) * uid.scaleRes[0], 128.0f * uid.scaleRes[1]);
 }
 
@@ -1235,6 +1244,10 @@ static UIRect2D getDefaultDMBoxRectangle(void)
     float screenWidth = getScreenWidth();
 
     width = screenWidth * uid.scaleRes[0] * ui_compass_scale->value * 0.2f;
+
+    if (ui_hud_scale && ui_hud_scale->value > 1.0f) {
+        width = Q_max(width, hud_layout::Scaled(120.0f * uid.scaleRes[0], ui_hud_scale->value));
+    }
 
     return UIRect2D(width, 0, (screenWidth - (width + 192.0f)) * uid.scaleRes[0], 120.0f * uid.scaleRes[1]);
 }
@@ -1301,6 +1314,37 @@ void UI_DisplayHudList(void)
 
         pMenu->ForceShow();
         pWidget->Display(uWinMan.getFrame(), 1.0);
+    }
+}
+
+static void UI_RefreshHudScale(bool force = false)
+{
+    if (!ui_hud_scale) {
+        return;
+    }
+
+    const float scale = hud_layout::BoundedScale(ui_hud_scale->value);
+    if (!force && scale == ui_appliedHudScale) {
+        return;
+    }
+    ui_appliedHudScale = scale;
+    if (gmbox) {
+        UIRect2D frame = getDefaultGMBoxRectangle();
+        gmbox->setFrame(frame);
+    }
+    if (dmbox) {
+        UIRect2D frame = getDefaultDMBoxRectangle();
+        dmbox->setFrame(frame);
+    }
+
+    Menu *stockHud[] = {hud_weapons, hud_items, hud_health, hud_ammo, hud_compass, hud_boss};
+    for (Menu *menu : stockHud) {
+        if (menu) {
+            menu->SetHudScale(scale);
+        }
+    }
+    for (int i = 1; i <= hudList.NumObjects(); ++i) {
+        hudList.ObjectAt(i)->SetHudScale(scale);
     }
 }
 
@@ -1866,6 +1910,7 @@ void UI_Update(void)
 
     re.SetRenderTime(cls.realtime);
     CL_FillUIDef();
+    UI_RefreshHudScale();
     uWinMan.ServiceEvents();
 
     //
@@ -2383,6 +2428,7 @@ void UI_Update(void)
                         hud_ammo->ForceHide();
                     }
                     hud_ammo = ammoMenu;
+                    hud_ammo->SetHudScale(hud_layout::BoundedScale(ui_hud_scale->value));
                 }
             } else {
                 ammoMenu = menuManager.FindMenu("hud_ammo_");
@@ -2392,6 +2438,7 @@ void UI_Update(void)
                             hud_ammo->ForceHide();
                         }
                         hud_ammo = ammoMenu;
+                        hud_ammo->SetHudScale(hud_layout::BoundedScale(ui_hud_scale->value));
                     }
                 }
             }
@@ -4825,9 +4872,10 @@ void ScoreboardListItem::DrawListItem(int iColumn, const UIRect2D& drawRect, boo
 {
     DrawBox(drawRect, backColor, 1.0);
     pFont->setColor(textColor);
+    const UIRect2D textRect = UIListCtrlTextRect(drawRect, uid.scaleRes[0]);
     pFont->Print(
-        (drawRect.pos.x + 1) / uid.scaleRes[0],
-        drawRect.pos.y / uid.scaleRes[1],
+        textRect.pos.x / uid.scaleRes[0],
+        UIListCtrlTextY(drawRect, pFont->getHeight(uid.scaleRes), uid.scaleRes[1]),
         Sys_LV_CL_ConvertString(getListItemString(iColumn)),
         -1,
         uid.scaleRes
@@ -5338,6 +5386,7 @@ void UI_AddHud_f(void)
             hudList.AddObject(hud);
         }
 
+        hud->SetHudScale(hud_layout::BoundedScale(ui_hud_scale->value));
         hud->ShowMenu(NULL);
     } else {
         Com_DPrintf("Hud %s not found in menu system.\n", Cmd_Argv(1));
@@ -5356,6 +5405,10 @@ void UI_RemoveHud_f(void)
     if (hud && hudList.ObjectInList(hud)) {
         hud->ForceHide();
         hudList.RemoveObject(hud);
+        if (hud != hud_weapons && hud != hud_items && hud != hud_health && hud != hud_ammo
+            && hud != hud_compass && hud != hud_boss) {
+            hud->SetHudScale(1.0f);
+        }
     }
 }
 
@@ -5495,9 +5548,8 @@ void CL_ShutdownUI(void)
     Cmd_RemoveCommand("+statistics");
     Cmd_RemoveCommand("-statistics");
 
-    for (int i = 0; i < hudList.NumObjects(); i++) {
-        hudList.RemoveObjectAt(i);
-    }
+    // Drop all borrowed menu pointers before DeleteAllMenus destroys them.
+    hudList.ClearObjectList();
 
     // Removed in 2.0
     //  Crosshair is now handled by the cgame module
@@ -5578,6 +5630,7 @@ void CL_ShutdownUI(void)
     menuManager.DeleteAllMenus();
 
     cls.uiStarted = false;
+    ui_appliedHudScale = -1.0f;
 }
 
 /*
@@ -5599,6 +5652,7 @@ void CL_InitializeUI(void)
     ui_consoleposition = Cvar_Get("ui_consoleposition", "", 1);
     ui_console         = Cvar_Get("ui_console", "0", 1);
     ui_crosshair       = Cvar_Get("ui_crosshair", "1", 1);
+    ui_hud_scale       = Cvar_Get("ui_hud_scale", "1", CVAR_ARCHIVE);
     ui_weaponsbar      = Cvar_Get("ui_weaponsbar", "1", 1);
     ui_weaponsbartime  = Cvar_Get("ui_weaponsbartime", "2500", 1);
     ui_itemsbar        = Cvar_Get("ui_itemsbar", "0", 1);
@@ -5826,6 +5880,7 @@ void CL_InitializeUI(void)
 
     // realign menus
     menuManager.RealignMenus();
+    UI_RefreshHudScale(true);
 
     // clear input
     CL_ClearButtons();
