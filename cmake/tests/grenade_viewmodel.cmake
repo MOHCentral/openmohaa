@@ -12,9 +12,13 @@ endif()
 
 option(OPENMOHAA_TEST_GRENADE_CLIENT "Check Spearhead grenade rendering on a private X display" OFF)
 if(OPENMOHAA_TEST_GRENADE_CLIENT)
-    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR USE_RENDERER_DLOPEN OR NOT BUILD_CLIENT
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR USE_RENDERER_DLOPEN OR NOT TARGET "${CLIENT_BINARY}"
+        OR NOT TARGET "${GAME_MODULE_BINARY_BASEGAME}" OR NOT TARGET "${CGAME_MODULE_BINARY_BASEGAME}")
+        message(FATAL_ERROR "Grenade client checks require Linux, BUILD_CLIENT=ON, BUILD_GAME_LIBRARIES=ON and USE_RENDERER_DLOPEN=OFF")
+    endif()
+    if(NOT OPENMOHAA_TEST_GAME_DATA OR NOT IS_DIRECTORY "${OPENMOHAA_TEST_GAME_DATA}/main"
         OR NOT IS_DIRECTORY "${OPENMOHAA_TEST_GAME_DATA}/mainta")
-        message(FATAL_ERROR "Grenade client checks need Linux, a built-in renderer and Spearhead game data")
+        message(FATAL_ERROR "Set OPENMOHAA_TEST_GAME_DATA to a stock Allied Assault and Spearhead installation")
     endif()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     find_program(XVFB_RUN xvfb-run REQUIRED)

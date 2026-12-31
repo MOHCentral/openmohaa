@@ -11,7 +11,7 @@ import time
 from zipfile import ZipFile
 
 
-def stage_packs(root, data):
+def StagePacks(root, data):
     for folder in ("main", "mainta"):
         (root / folder).mkdir()
         for pack in (data / folder).iterdir():
@@ -24,7 +24,7 @@ def check(server, game, data):
         root = Path(directory)
         home = root / "home"
         home.mkdir()
-        stage_packs(root, data)
+        StagePacks(root, data)
 
         # Add observable markers beside the stock visibility commands in a
         # temporary overlay. No game assets are modified or bundled.
