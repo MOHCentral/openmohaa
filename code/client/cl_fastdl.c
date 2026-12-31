@@ -37,6 +37,7 @@ GNU General Public License for more details.
 #define FASTDL_USERAGENT "OpenMoHAA-fastdl/1.0"
 
 #ifdef HAS_LIBCURL
+#include "cl_curl_options.h"
 
 static char         s_fdAttemptedMap[MAX_QPATH];
 static qboolean     s_fdActive;
@@ -53,10 +54,10 @@ static char         s_fdLocalName[MAX_OSPATH];
 static char         s_fdTempName[MAX_OSPATH];
 static char         s_fdUrl[MAX_CVAR_VALUE_STRING + MAX_OSPATH + 32];
 
-static int    s_fdLastProgressPct = -1;
-static double s_fdSpeedSampleBytes;
-static int    s_fdSpeedSampleTime;
-static float  s_fdDisplaySpeed;
+static int        s_fdLastProgressPct = -1;
+static curl_off_t s_fdSpeedSampleBytes;
+static int        s_fdSpeedSampleTime;
+static float      s_fdDisplaySpeed;
 
 static void CL_FD_CleanupActive(void);
 static void CL_FD_DeleteTemp(void);
@@ -106,17 +107,9 @@ static qboolean CL_FD_IsSafePakBasename(const char *name)
     return qtrue;
 }
 
-static void CL_FD_SetHttpOnly(CURL *curl)
-{
-    curlImport.qcurl_easy_setopt(curl, CURLOPT_PROTOCOLS,
-                                 (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
-    curlImport.qcurl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS,
-                                 (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
-}
-
 static void CL_FD_ResetSpeed(void)
 {
-    s_fdSpeedSampleBytes = 0.0;
+    s_fdSpeedSampleBytes = 0;
     s_fdSpeedSampleTime  = cls.realtime;
     s_fdDisplaySpeed     = 0.0f;
     Cvar_Set("cl_downloadSpeed", "0");
@@ -223,8 +216,8 @@ static size_t CL_FD_FileWriteCB(void *ptr, size_t size, size_t nmemb, void *user
     return wrote;
 }
 
-static int CL_FD_ProgressCB(void *userp, double dltotal, double dlnow,
-                            double ultotal, double ulnow)
+static int CL_FD_ProgressCB(void *userp, curl_off_t dltotal, curl_off_t dlnow,
+                            curl_off_t ultotal, curl_off_t ulnow)
 {
     const char *name = (const char *)userp;
     int         pct;
@@ -232,8 +225,7 @@ static int CL_FD_ProgressCB(void *userp, double dltotal, double dlnow,
     (void)ultotal;
     (void)ulnow;
 
-    if (dltotal > (double)FASTDL_MAX_DOWNLOAD_BYTES ||
-        dlnow > (double)FASTDL_MAX_DOWNLOAD_BYTES) {
+    if (dltotal > FASTDL_MAX_DOWNLOAD_BYTES || dlnow > FASTDL_MAX_DOWNLOAD_BYTES) {
         s_fdSizeExceeded = qtrue;
         return 1;
     }
@@ -245,7 +237,7 @@ static int CL_FD_ProgressCB(void *userp, double dltotal, double dlnow,
         double dt = (cls.realtime - s_fdSpeedSampleTime) / 1000.0;
 
         if (dt > 0.0) {
-            double instant = (dlnow - s_fdSpeedSampleBytes) / dt;
+            double instant = ((double)dlnow - (double)s_fdSpeedSampleBytes) / dt;
 
             if (instant < 0.0) {
                 instant = 0.0;
@@ -264,11 +256,8 @@ static int CL_FD_ProgressCB(void *userp, double dltotal, double dlnow,
         s_fdSpeedSampleTime  = cls.realtime;
     }
 
-    if (dltotal > 0.0) {
-        pct = (int)((dlnow * 100.0) / dltotal);
-        if (pct > 100) {
-            pct = 100;
-        }
+    if (dltotal > 0) {
+        pct = dlnow >= dltotal ? 100 : (int)((double)dlnow * 100.0 / (double)dltotal);
 
         if (pct != s_fdLastProgressPct) {
             s_fdLastProgressPct = pct;
@@ -493,6 +482,16 @@ static qboolean CL_FD_StartDownload(void)
         return qfalse;
     }
 
+    if (CL_SetHttpProtocols(s_fdCurl, curlImport.qcurl_easy_setopt) != CURLE_OK ||
+        curlImport.qcurl_easy_setopt(s_fdCurl, CURLOPT_XFERINFOFUNCTION, CL_FD_ProgressCB) != CURLE_OK ||
+        curlImport.qcurl_easy_setopt(s_fdCurl, CURLOPT_XFERINFODATA, (void *)s_fdLocalName) != CURLE_OK ||
+        curlImport.qcurl_easy_setopt(s_fdCurl, CURLOPT_NOPROGRESS, 0L) != CURLE_OK) {
+        Com_Printf("Fast-DL: could not configure HTTP protocols or transfer progress\n");
+        CL_FD_CleanupActive();
+        CL_FD_DeleteTemp();
+        return qfalse;
+    }
+
     s_fdCurlM = curlImport.qcurl_multi_init();
     if (!s_fdCurlM) {
         curlImport.qcurl_easy_cleanup(s_fdCurl);
@@ -519,12 +518,8 @@ static qboolean CL_FD_StartDownload(void)
     curlImport.qcurl_easy_setopt(s_fdCurl, CURLOPT_URL,              s_fdUrl);
     curlImport.qcurl_easy_setopt(s_fdCurl, CURLOPT_WRITEFUNCTION,    CL_FD_FileWriteCB);
     curlImport.qcurl_easy_setopt(s_fdCurl, CURLOPT_WRITEDATA,        &s_fdFile);
-    curlImport.qcurl_easy_setopt(s_fdCurl, CURLOPT_NOPROGRESS,       0L);
-    curlImport.qcurl_easy_setopt(s_fdCurl, CURLOPT_PROGRESSFUNCTION, CL_FD_ProgressCB);
-    curlImport.qcurl_easy_setopt(s_fdCurl, CURLOPT_PROGRESSDATA,     (void *)s_fdLocalName);
     curlImport.qcurl_easy_setopt(s_fdCurl, CURLOPT_FOLLOWLOCATION,   1L);
     curlImport.qcurl_easy_setopt(s_fdCurl, CURLOPT_MAXREDIRS,        5L);
-    CL_FD_SetHttpOnly(s_fdCurl);
     curlImport.qcurl_easy_setopt(s_fdCurl, CURLOPT_USERAGENT,        FASTDL_USERAGENT);
     curlImport.qcurl_easy_setopt(s_fdCurl, CURLOPT_MAXFILESIZE,      FASTDL_MAX_DOWNLOAD_BYTES);
     curlImport.qcurl_easy_setopt(s_fdCurl, CURLOPT_FAILONERROR,      1L);
