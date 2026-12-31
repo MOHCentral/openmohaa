@@ -87,18 +87,17 @@ static CURLcode SetOption(CURL *curl, CURLoption option, ...)
 {
     va_list args;
     CHECK(curl == Init());
-    if (option == rejected) {
-        return CURLE_BAD_FUNCTION_ARGUMENT;
-    }
 
     va_start(args, option);
     if (option == CURLOPT_XFERINFOFUNCTION) {
         progress = va_arg(args, curl_xferinfo_callback);
     } else if (option == CURLOPT_XFERINFODATA) {
         progressData = va_arg(args, void *);
+    } else if (option == CURLOPT_NOPROGRESS) {
+        CHECK(va_arg(args, long) == 0L);
     }
     va_end(args);
-    return CURLE_OK;
+    return option == rejected ? CURLE_BAD_FUNCTION_ARGUMENT : CURLE_OK;
 }
 
 static void CheckFailure(CURLoption option)
