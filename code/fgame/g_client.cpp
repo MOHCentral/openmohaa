@@ -615,7 +615,7 @@ PlayerStart *SelectSpawnPoint(Player *player)
     // running without placing a live player at an opposing or disabled start.
     if (!spot && g_gametype->integer != GT_SINGLE_PLAYER && !player->IsSpectator()) {
         gi.Printf("No enabled spawnpoint for team %i. Entering spectator mode.\n", player->GetTeam());
-        player->BeginTempSpectator();
+        player->WaitForSpawnpoint();
     }
 
     // find a single player start spot

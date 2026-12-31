@@ -4741,6 +4741,7 @@ void Player::Think(void)
         // Added in 2.0: Invulnerability and team spawn
         TickInvulnerable();
         TickTeamSpawn();
+        RetrySpawnpoint();
 
         if (deadflag == DEAD_DEAD && level.time > respawn_time) {
             if (dmManager.AllowRespawn() && AllowTeamRespawn()) {
@@ -9312,6 +9313,7 @@ void Player::EquipWeapons_ver8()
 
 void Player::Spectator(void)
 {
+    m_fSpawnpointRetryTime = 0.0f;
     if (!IsSpectator()) {
         respawn_time = level.time + 1.0f;
     }
@@ -9676,7 +9678,8 @@ void Player::SetTeam(teamtype_t team)
 
 void Player::SetDM_Team(DM_Team *team)
 {
-    current_team = team;
+    m_fSpawnpointRetryTime = 0.0f;
+    current_team           = team;
 
     // clear the player's team
     edict->s.eFlags &= ~EF_ANY_TEAM;
@@ -11547,10 +11550,44 @@ void Player::BeginTempSpectator(void)
     Spectator();
 }
 
+void Player::WaitForSpawnpoint(void)
+{
+    BeginTempSpectator();
+    // Only resume a failed TDM spawn. Round and late-join rules stay in control elsewhere.
+    if (g_gametype->integer == GT_TEAM) {
+        m_fSpawnpointRetryTime = level.time + 0.5f;
+    }
+}
+
+void Player::RetrySpawnpoint()
+{
+    if (!m_fSpawnpointRetryTime || level.time < m_fSpawnpointRetryTime) {
+        return;
+    }
+
+    m_fSpawnpointRetryTime = level.time + 0.5f;
+    if (!m_bTempSpectator || IsDead() || !current_team || !IsPrimaryWeaponValid() || level.intermissiontime
+        || m_fSpawnTimeLeft || !dmManager.AllowRespawn() || !AllowTeamRespawn() || EventPending(EV_Player_Respawn)) {
+        return;
+    }
+
+    // Avoid re-running Init and notifying scripts while all starts are disabled.
+    dmManager.RefreshSpawnpoints();
+    const auto& starts = current_team->m_spawnpoints;
+    for (int i = 1; i <= starts.NumObjects(); i++) {
+        if (!starts.ObjectAt(i)->m_bForbidSpawns) {
+            EndSpectator();
+            PostEvent(EV_Player_Respawn, 0);
+            return;
+        }
+    }
+}
+
 void Player::EndSpectator(void)
 {
-    m_bSpectator     = false;
-    m_bTempSpectator = false;
+    m_fSpawnpointRetryTime = 0.0f;
+    m_bSpectator           = false;
+    m_bTempSpectator       = false;
 
     client->ps.pm_flags &= ~(PMF_SPECTATING | PMF_SPECTATE_FOLLOW);
 }
