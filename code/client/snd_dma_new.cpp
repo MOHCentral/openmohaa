@@ -87,6 +87,26 @@ void S_SoundDump_f()
     S_DumpInfo();
 }
 
+// Added in OPM
+//  s_list reports samples and residency. Keep soundlist's byte counts intact.
+static void S_ListSamples_f()
+{
+    long long total = 0;
+    for (int i = 0; i < s_numSfx; ++i) {
+        const sfx_t& sfx = s_knownSfx[i];
+        if (!sfx.name[0]) {
+            continue;
+        }
+
+        const bool resident = sfx.data || sfx.buffer;
+        if (resident) {
+            total += sfx.info.samples;
+        }
+        Com_Printf("%6i : %s[%s]\n", sfx.info.samples, sfx.name, resident ? "resident " : "paged out");
+    }
+    Com_Printf("Total resident: %lld\n", total);
+}
+
 /*
 ==============
 S_Init
@@ -122,6 +142,7 @@ void S_Init(qboolean full_startup)
         Cmd_AddCommand("sounddump", S_SoundDump_f);
 
         if (S_Driver_Init()) {
+            Cmd_AddCommand("s_list", S_ListSamples_f);
             s_bLastInitSound = true;
             s_bSoundStarted  = true;
 
@@ -165,6 +186,7 @@ void S_Shutdown(qboolean full_shutdown)
     Cmd_RemoveCommand("music");
     Cmd_RemoveCommand("stopsound");
     Cmd_RemoveCommand("soundlist");
+    Cmd_RemoveCommand("s_list");
     Cmd_RemoveCommand("soundinfo");
 
     if (full_shutdown) {
