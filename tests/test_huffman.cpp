@@ -5,6 +5,7 @@
 
 #include "../code/qcommon/qcommon.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
