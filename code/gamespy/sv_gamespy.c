@@ -152,7 +152,9 @@ static void basic_callback(char *outbuf, int maxlen, void *userdata)
 
 static void info_callback(char *outbuf, int maxlen, void *userdata)
 {
-    char         infostring[1024];
+    // Fixed in OPM
+    //  Info_SetValueForKey requires a MAX_INFO_STRING buffer.
+    char         infostring[MAX_INFO_STRING];
     qboolean     allowlean = qfalse;
     unsigned int numBots;
 
@@ -203,7 +205,9 @@ static void info_callback(char *outbuf, int maxlen, void *userdata)
 
 static void rules_callback(char *outbuf, int maxlen, void *userdata)
 {
-    char infostring[1024];
+    // Fixed in OPM
+    //  Info_SetValueForKey requires a MAX_INFO_STRING buffer.
+    char infostring[MAX_INFO_STRING];
 
     infostring[0] = 0;
 
