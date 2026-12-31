@@ -164,6 +164,8 @@ Pull Requests are the preferred way of submitting code changes.
 - Make sure your code builds and passes tests.
 - Test locally to ensure your changes don't break functionality or compatibility.
 
+Builds and unit tests run automatically only on pushes to `main`, including merges. To check a branch before merging, a maintainer can open **Actions**, select **Unit Tests** or **Builds**, choose **Run workflow**, and select the branch. Manual builds do not publish the `dev` release.
+
 ### Reviews
 
 - Maintainers may ask for tweaks or commit changes directly to your PR, that's normal.

@@ -32,6 +32,7 @@ jobs:
     runs-on: ${{ matrix.architecture.os }}
     environment: ${{ inputs.environment }}
     env:
+        TEST_WIN32_CONSOLE: ${{ inputs.environment == 'testing' && matrix.architecture.name == 'x64' }}
         flexbison-branch: 'v2.5.25'
         wolfssl-version: 'v5.7.6-stable'
         curl-version: '8_12_1'
@@ -224,7 +225,7 @@ jobs:
         --log-level=VERBOSE `
         -DCMAKE_INSTALL_PREFIX='${{github.workspace}}/install' `
         -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=true `
-        -DTEST_WIN32_CONSOLE=${{ github.event_name == 'pull_request' && matrix.architecture.name == 'x64' }} `
+        -DTEST_WIN32_CONSOLE=${{ env.TEST_WIN32_CONSOLE }} `
         -DGIT_REVISION_BUILD_NUMBER=${{ github.run_number }} `
         -DBISON_EXECUTABLE='${{github.workspace}}/thirdparties/winflexbison-install/win_bison.exe' `
         -DUSE_INTERNAL_SDL=OFF `
@@ -248,7 +249,7 @@ jobs:
         cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --parallel
 
     - name: Test
-      if: github.event_name == 'pull_request' && matrix.architecture.name == 'x64'
+      if: env.TEST_WIN32_CONSOLE == 'true'
       run: ctest --test-dir build -C "$env:BUILD_TYPE" --output-on-failure --no-tests=error
 
     - name: Install
