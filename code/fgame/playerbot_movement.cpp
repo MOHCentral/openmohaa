@@ -1,5 +1,6 @@
 /*
-====================================================================Copyright (C) 2024 the OpenMoHAA team
+===========================================================================
+Copyright (C) 2024 the OpenMoHAA team
 
 This file is part of OpenMoHAA source code.
 
@@ -16,7 +17,8 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with OpenMoHAA source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
-====================================================================*/
+===========================================================================
+*/
 // playerbot_movement.cpp: Manages bot movements
 
 #include "playerbot.h"
@@ -855,10 +857,12 @@ void BotMovement::CheckJumpOverEdge(usercmd_t& botcmd)
 }
 
 /*
-=============AvoidPath
+====================
+AvoidPath
 
 Avoid the specified position within the radius and start from a direction
-=============*/
+====================
+*/
 void BotMovement::AvoidPath(
     Vector vAvoid, float fAvoidRadius, Vector vPreferredDir, float *vLeashHome, float fLeashRadius
 )
@@ -900,10 +904,12 @@ void BotMovement::AvoidPath(
 }
 
 /*
-=============MoveNear
+====================
+MoveNear
 
 Move near the specified position within the radius
-=============*/
+====================
+*/
 void BotMovement::MoveNear(Vector vNear, float fRadius, float *vLeashHome, float fLeashRadius)
 {
     PathSearchParameter parameters;
@@ -931,10 +937,12 @@ void BotMovement::MoveNear(Vector vNear, float fRadius, float *vLeashHome, float
 }
 
 /*
-=============MoveTo
+====================
+MoveTo
 
 Move to the specified position
-=============*/
+====================
+*/
 void BotMovement::MoveTo(Vector vPos, float *vLeashHome, float fLeashRadius)
 {
     m_vTargetPos = vPos;
@@ -965,11 +973,13 @@ void BotMovement::MoveTo(Vector vPos, float *vLeashHome, float fLeashRadius)
 }
 
 /*
-=============MoveToBestAttractivePoint
+====================
+MoveToBestAttractivePoint
 
 Move to the nearest attractive point with a minimum priority
 Returns true if no attractive point was found
-=============*/
+====================
+*/
 bool BotMovement::MoveToBestAttractivePoint(int iMinPriority)
 {
     Container<AttractiveNode *> list;
@@ -1063,10 +1073,12 @@ bool BotMovement::MoveToBestAttractivePoint(int iMinPriority)
 }
 
 /*
-=============NewMove
+====================
+NewMove
 
 Called when there is a new move
-=============*/
+====================
+*/
 void BotMovement::NewMove()
 {
     m_bPathing         = true;
@@ -1312,10 +1324,12 @@ Vector BotMovement::FixDeltaFromCollision(const Vector& delta)
 }
 
 /*
-=============CanMoveTo
+====================
+CanMoveTo
 
 Returns true if the bot has done moving
-=============*/
+====================
+*/
 bool BotMovement::CanMoveTo(Vector vPos)
 {
     PathSearchParameter parameters;
@@ -1325,10 +1339,12 @@ bool BotMovement::CanMoveTo(Vector vPos)
 }
 
 /*
-=============MoveDone
+====================
+MoveDone
 
 Returns true if the bot has done moving
-=============*/
+====================
+*/
 bool BotMovement::MoveDone()
 {
     if (!m_bPathing) {
@@ -1352,20 +1368,24 @@ bool BotMovement::MoveDone()
 }
 
 /*
-=============IsMoving
+====================
+IsMoving
 
 Returns true if the bot has a current path
-=============*/
+====================
+*/
 bool BotMovement::IsMoving(void)
 {
     return m_bPathing;
 }
 
 /*
-=============ClearMove
+====================
+ClearMove
 
 Stop the bot from moving
-=============*/
+====================
+*/
 void BotMovement::ClearMove(void)
 {
     m_bPathing   = false;
@@ -1379,10 +1399,12 @@ void BotMovement::ClearMove(void)
 }
 
 /*
-=============GetCurrentGoal
+====================
+GetCurrentGoal
 
 Return the current goal, usually the nearest node the player should look at
-=============*/
+====================
+*/
 Vector BotMovement::GetCurrentGoal() const
 {
     if (!m_pPath->GetNodeCount()) {
