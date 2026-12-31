@@ -34,17 +34,19 @@ from test_grenade_viewmodel import StagePacks
 
 # Each class selection uses the real inventory. Confirm the equipped model
 # independently so that a failed switch cannot pass by drawing the pistol.
+rifle = "m1_garand"
+pistol = "colt45"
 frag = "m2frag_grenade"
 smoke = "m18_smoke_grenade"
 steps = (
-    ("rifle", "m1_garand"),
+    ("rifle", rifle),
     ("grenade", frag),
-    ("pistol", "colt45"),
+    ("pistol", pistol),
     ("grenade", frag),
     ("empty", frag),
     ("restore", frag),
     ("grenade", smoke),
-    ("pistol", "colt45"),
+    ("pistol", pistol),
     ("grenade", frag),
     ("grenade", smoke),
     ("empty", smoke),
@@ -90,13 +92,21 @@ def ChangedPixels(first, second):
 def MatchesPose(action, model, changed):
     if action == "empty":
         return len(changed) < 100
-    # In this view the M2 body is near the center, the taller M18 extends
-    # farther right. Require substantial coverage in the expected regions.
+    # Check separate regions of each stock silhouette at 640x480. The M2
+    # sits near center, while the M18 leans right from a wider base.
+    right = sum(x >= 405 for x, y in changed)
     if model == frag:
-        return sum(x < 380 for x, y in changed) > 1000 and sum(x >= 405 for x, y in changed) < 300
+        base = sum(x < 355 and y < 110 for x, y in changed)
+        neck = sum(355 <= x < 390 and y >= 110 for x, y in changed)
+        return base > 350 and neck > 350 and right < 300
     if model == smoke:
-        return sum(x >= 405 for x, y in changed) > 3000 and sum(y > 175 for x, y in changed) > 500
-    return len(changed) > 1000
+        base = sum(x < 390 and y < 110 for x, y in changed)
+        return base > 300 and right > 3000 and sum(y > 175 for x, y in changed) > 350
+    if model == rifle:
+        return right > 3000 and sum(x >= 460 and y >= 110 for x, y in changed) > 750
+    if model == pistol:
+        return 1000 < right < 3000 and sum(x >= 425 and y < 110 for x, y in changed) > 500
+    raise ValueError(f"No visibility check for {model}")
 
 
 def Verify(log, shots):
