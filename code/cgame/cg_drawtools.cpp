@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // DESCRIPTION:
 // Some tools used to drawing 2d stuff
 
+#include "cg_crosshair_layout.h"
 #include "cg_local.h"
 
 /*
@@ -1355,6 +1356,7 @@ void CG_DrawCrosshair()
 {
     centity_t *friendEnt;
     qhandle_t  shader;
+    bool       friendly = false;
     vec3_t     forward;
     vec3_t     end;
     vec3_t     mins, maxs;
@@ -1411,6 +1413,7 @@ void CG_DrawCrosshair()
                 || ((myFlags & EF_AXIS) && (friendEnt->currentState.eFlags & EF_AXIS))) {
                 // friend
                 if (cg.snap->ps.stats[STAT_CROSSHAIR]) {
+                    friendly = true;
                     shader = cgi.R_RegisterShaderNoMip(cg_crosshair_friend->string);
                     if (!shader) {
                         // Fixed in OPM
@@ -1437,13 +1440,26 @@ void CG_DrawCrosshair()
     }
 
     if (shader) {
-        width  = cgi.R_GetShaderWidth(shader) * cgs.uiHiResScale[0];
-        height = cgi.R_GetShaderHeight(shader) * cgs.uiHiResScale[1];
-        x      = (cgs.glconfig.vidWidth - width) * 0.5f;
-        y      = (cgs.glconfig.vidHeight - height) * 0.5f;
+        const crosshair_layout::Rect rect = crosshair_layout::Calculate(
+            cgs.glconfig.vidWidth,
+            cgs.glconfig.vidHeight,
+            cgi.R_GetShaderWidth(shader),
+            cgi.R_GetShaderHeight(shader),
+            cgs.uiHiResScale[0],
+            cgs.uiHiResScale[1],
+            cg_crosshair_size->value,
+            cg_crosshair_friend_size->value,
+            friendly
+        );
+        x = rect.x;
+        y = rect.y;
+        width = rect.width;
+        height = rect.height;
 
-        cgi.R_SetColor(NULL);
-        cgi.R_DrawStretchPic(x, y, width, height, 0, 0, 1, 1, shader);
+        if (width > 0 && height > 0) {
+            cgi.R_SetColor(NULL);
+            cgi.R_DrawStretchPic(x, y, width, height, 0, 0, 1, 1, shader);
+        }
     }
 }
 
