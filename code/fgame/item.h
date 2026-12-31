@@ -60,6 +60,7 @@ protected:
     qboolean no_remove;
 
     void ItemTouch(Event *ev);
+    void GetAmountEvent(Event *ev);
 
 public:
     str      m_sVMprefix;

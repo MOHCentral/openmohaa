@@ -603,6 +603,11 @@ void ScriptMaster::InitConstStrings(void)
 
     for (en.NextValue(); en.CurrentValue() != NULL; en.NextValue()) {
         eventDef    = en.CurrentValue();
+#if defined(GAME_DLL)
+        if (g_target_game == TG_MOH && (eventDef->flags & EV_EXPANSIONONLY)) {
+            continue;
+        }
+#endif
         eventnum    = (*en.CurrentKey())->eventnum;
         str command = eventDef->command.c_str();
 
