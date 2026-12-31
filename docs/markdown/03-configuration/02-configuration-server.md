@@ -188,6 +188,10 @@ Use a 16-byte salt, a 32-byte digest and 100,000–1,000,000 iterations. The add
 
 In the **game console**, use `ad_login <login> <password>`, wait for the login confirmation, then issue commands. Use `ad_logout` to end the session. Disconnecting also clears it. The server accepts five login attempts per IP per minute across reconnects. Stock network traffic has no transport encryption. Use a trusted network or VPN and avoid reusing passwords. Older clients may keep their own console history.
 
+Every signed-in admin can run `ad_status` to see connected players' slot numbers, names and ping. Each page shows up to eight players. Use `ad_status 2` for the next page. Only admins with RCON access (4096) also see addresses.
+
+Admins with RCON access can manage accounts from the game console. For example, to add a moderator with a space in the login, run `ad_rcon sv_admin_add "Match Mod" <password> 38`. Wait for the private result before disconnecting. To remove the account, run `ad_rcon sv_admin_del "Match Mod"`. A successful edit ends all admin sessions, so sign in again with `ad_login`. A duplicate login or a full account file leaves sessions active if the file is unchanged.
+
 Combine the [Reborn permission bits](https://www.mohreborn.com/features/server-admin/accounts-and-permissions/) by adding the desired values once each. The maximum mask is `16383`. Bits 64 and 1024 are reserved. Only grant 4096 to trusted operators because it permits arbitrary server console commands.
 
 | Value | Commands |
@@ -203,7 +207,7 @@ Combine the [Reborn permission bits](https://www.mohreborn.com/features/server-a
 | 128 or 256 | `ad_listips`, `ad_listnames` |
 | 512 | `ad_chatfilteradd <text>`, `ad_chatfilterremove <text>`, `ad_listchatfilter`, `ad_dischat <slot>` to toggle chat |
 | 2048 | `ad_listadmins` lists signed-in accounts |
-| 4096 | `ad_rcon <command>` queues one server console command |
+| 4096 | `ad_rcon <command>` runs one server console command. Account additions and deletions report the result privately in game. |
 
 Lists accept an optional page number starting at 1. IP bans use the server's existing ban file. Name rules and chat filters last until the server stops. Muting lasts until toggled or disconnected. Protected names belong to an account, defaulting to the caller. Join with another name, log in, then switch to the reserved name. This keeps passwords out of userinfo.
 
