@@ -2365,6 +2365,21 @@ S_AL_SoundList
 static
 void S_AL_SoundList( void )
 {
+	int i;
+	long long total = 0;
+
+	for ( i = 0; i < numSfx; ++i ) {
+		const alSfx_t *sfx = &knownSfx[i];
+		if ( !sfx->filename[0] ) {
+			continue;
+		}
+		if ( sfx->inMemory ) {
+			total += sfx->info.samples;
+		}
+		Com_Printf( "%6i : %s[%s]\n", sfx->info.samples,
+				sfx->filename, sfx->inMemory ? "resident " : "paged out" );
+	}
+	Com_Printf( "Total resident: %lld\n", total );
 }
 
 #ifdef USE_VOIP
