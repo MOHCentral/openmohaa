@@ -1,0 +1,4 @@
+add_executable(test_crosshair_size ${CMAKE_SOURCE_DIR}/tests/test_crosshair_size.cpp)
+target_compile_features(test_crosshair_size PRIVATE cxx_std_17)
+add_test(NAME test_crosshair_size COMMAND test_crosshair_size)
+set_tests_properties(test_crosshair_size PROPERTIES TIMEOUT 15)

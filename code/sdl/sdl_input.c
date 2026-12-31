@@ -31,7 +31,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <stdlib.h>
 
 #include "../client/client.h"
+#include "sdl_console_composition.h"
 #include "../sys/sys_local.h"
+#include "sdl_keypad.h"
 
 #if !SDL_VERSION_ATLEAST(2, 0, 17)
 #define KMOD_SCROLL KMOD_RESERVED
@@ -56,8 +58,10 @@ static cvar_t *in_joystickUseAnalog = NULL;
 static int vidRestartTime = 0;
 
 static int in_eventTime = 0;
+static inConsoleComposition_t consoleComposition;
 
 static SDL_Window *SDL_window = NULL;
+static qboolean keyboardFocused = qtrue;
 
 #define CTRL(a) ((a)-'a'+1)
 
@@ -195,9 +199,11 @@ IN_TranslateSDLToQ3Key
 */
 static keyNum_t IN_TranslateSDLToQ3Key( SDL_Keysym *keysym, qboolean down )
 {
-	keyNum_t key = 0;
+	keyNum_t key = IN_PhysicalNavigationKey( keysym->scancode );
 
-	if( keysym->scancode >= SDL_SCANCODE_1 && keysym->scancode <= SDL_SCANCODE_0 )
+	// Keep the keypad distinct from the navigation cluster even when SDL
+	// reports a navigation or digit symbol for a keypad key.
+	if( !key && keysym->scancode >= SDL_SCANCODE_1 && keysym->scancode <= SDL_SCANCODE_0 )
 	{
 		// Always map the number keys as such even if they actually map
 		// to other characters (eg, "1" is "&" on an AZERTY keyboard).
@@ -208,18 +214,18 @@ static keyNum_t IN_TranslateSDLToQ3Key( SDL_Keysym *keysym, qboolean down )
 		else
 			key = '1' + keysym->scancode - SDL_SCANCODE_1;
 	}
-	else if( keysym->sym >= SDLK_SPACE && keysym->sym < SDLK_DELETE )
+	else if( !key && keysym->sym >= SDLK_SPACE && keysym->sym < SDLK_DELETE )
 	{
 		// These happen to match the ASCII chars
 		key = (int)keysym->sym;
 	}
-	else if (keysym->scancode == SDL_SCANCODE_GRAVE)
+	else if( !key && keysym->scancode == SDL_SCANCODE_GRAVE )
 	{
 		// Added in OPM
 		// so the console can be toggled properly
 		key = '`';
 	}
-	else
+	else if( !key )
 	{
 		switch( keysym->sym )
 		{
@@ -1037,13 +1043,15 @@ static void IN_ProcessEvents( void )
 {
 	SDL_Event e;
 	keyNum_t key = 0;
-	static keyNum_t lastKeyDown = 0;
 
 	if( !SDL_WasInit( SDL_INIT_VIDEO ) )
 			return;
 
 	while( SDL_PollEvent( &e ) )
 	{
+		if( !keyboardFocused && ( e.type == SDL_KEYDOWN || e.type == SDL_TEXTINPUT ) )
+			continue;
+
 		switch( e.type )
 		{
 			case SDL_KEYDOWN:
@@ -1060,20 +1068,20 @@ static void IN_ProcessEvents( void )
 				else if( keys[K_CTRL].down && key >= 'a' && key <= 'z' )
 					Com_QueueEvent( in_eventTime, SE_CHAR, CTRL(key), 0, 0, NULL );
 
-				lastKeyDown = key;
+				IN_ConsoleCompositionKeyDown( &consoleComposition, key, e.key.keysym.sym );
 				break;
 
 			case SDL_KEYUP:
 				if( ( key = IN_TranslateSDLToQ3Key( &e.key.keysym, qfalse ) ) )
 					Com_QueueEvent( in_eventTime, SE_KEY, key, qfalse, 0, NULL );
 
-				lastKeyDown = 0;
+				IN_ConsoleCompositionKeyUp( &consoleComposition );
 				break;
 
 			case SDL_TEXTINPUT:
-				if( lastKeyDown != K_CONSOLE )
 				{
 					char *c = e.text.text;
+					int firstCharacter = 1;
 
 					// Quick and dirty UTF-8 to UTF-32 conversion
 					while( *c )
@@ -1108,16 +1116,19 @@ static void IN_ProcessEvents( void )
 
 						if( utf32 != 0 )
 						{
-							if( IN_IsConsoleKey( 0, utf32 ) )
+							inConsoleTextAction_t action = IN_ConsoleCompositionTextAction(
+								&consoleComposition, IN_IsConsoleKey( 0, utf32 ), firstCharacter );
+							firstCharacter = 0;
+							if( action == IN_CONSOLE_TEXT_TOGGLE )
 							{
 								Com_QueueEvent( in_eventTime, SE_KEY, K_CONSOLE, qtrue, 0, NULL );
 								Com_QueueEvent( in_eventTime, SE_KEY, K_CONSOLE, qfalse, 0, NULL );
 							}
-							else
+							else if( action == IN_CONSOLE_TEXT_CHARACTER )
 								Com_QueueEvent( in_eventTime, SE_CHAR, utf32, 0, 0, NULL );
 						}
-          }
-        }
+					}
+				}
 				break;
 
 			case SDL_MOUSEMOTION:
@@ -1171,6 +1182,8 @@ static void IN_ProcessEvents( void )
 				break;
 
 			case SDL_WINDOWEVENT:
+				if( e.window.event == SDL_WINDOWEVENT_FOCUS_LOST )
+					IN_ConsoleCompositionReset( &consoleComposition );
 				switch( e.window.event )
 				{
 					case SDL_WINDOWEVENT_RESIZED:
@@ -1206,8 +1219,15 @@ static void IN_ProcessEvents( void )
 					case SDL_WINDOWEVENT_MINIMIZED:    Cvar_SetValue( "com_minimized", 1 ); break;
 					case SDL_WINDOWEVENT_RESTORED:
 					case SDL_WINDOWEVENT_MAXIMIZED:    Cvar_SetValue( "com_minimized", 0 ); break;
-					case SDL_WINDOWEVENT_FOCUS_LOST:   Cvar_SetValue( "com_unfocused", 1 ); break;
-					case SDL_WINDOWEVENT_FOCUS_GAINED: Cvar_SetValue( "com_unfocused", 0 ); break;
+					case SDL_WINDOWEVENT_FOCUS_LOST:
+						keyboardFocused = qfalse;
+						Com_QueueEvent( in_eventTime, SE_KEY_CLEAR, 0, 0, 0, NULL );
+						Cvar_SetValue( "com_unfocused", 1 );
+						break;
+					case SDL_WINDOWEVENT_FOCUS_GAINED:
+						keyboardFocused = qtrue;
+						Cvar_SetValue( "com_unfocused", 0 );
+						break;
 				}
 				break;
 
@@ -1324,7 +1344,9 @@ void IN_Init( void *windowData )
 	mouseAvailable = ( in_mouse->value != 0 );
 	IN_DeactivateMouse( Cvar_VariableIntegerValue( "r_fullscreen" ) != 0 );
 
+	IN_ConsoleCompositionReset( &consoleComposition );
 	appState = SDL_GetWindowFlags( SDL_window );
+	keyboardFocused = ( appState & SDL_WINDOW_INPUT_FOCUS ) != 0;
 	Cvar_SetValue( "com_unfocused",	!( appState & SDL_WINDOW_INPUT_FOCUS ) );
 	Cvar_SetValue( "com_minimized", appState & SDL_WINDOW_MINIMIZED );
 

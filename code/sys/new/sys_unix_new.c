@@ -24,7 +24,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include <signal.h>
 #include <unistd.h>
-#include <execinfo.h>
+#ifdef HAVE_EXECINFO
+#    include <execinfo.h>
+#endif
 
 /*
 ==================
@@ -49,18 +51,26 @@ Sys_PrintBackTrace
 ==================
 */
 void Sys_PrintBackTrace() {
+#ifdef HAVE_EXECINFO
     void* backtrace_arr[128];
     char** backtrace_symbols_arr;
-    size_t backtrace_size;
-    size_t i;
+    int backtrace_size;
+    int i;
 
     // Fetch the backtrace starting from the current function
     backtrace_size = backtrace(backtrace_arr, ARRAY_LEN(backtrace_arr));
-    backtrace_symbols_arr = backtrace_symbols(backtrace_arr, ARRAY_LEN(backtrace_arr));
+    backtrace_symbols_arr = backtrace_symbols(backtrace_arr, backtrace_size);
+    if (!backtrace_symbols_arr) {
+        return;
+    }
 
     for (i = 0; i < backtrace_size; i++) {
         fprintf(stderr, "=> %s\n", backtrace_symbols_arr[i]);
     }
+    free(backtrace_symbols_arr);
+#else
+    fprintf(stderr, "Backtrace unavailable in this build.\n");
+#endif
 }
 
 /*

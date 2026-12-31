@@ -38,6 +38,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "vehicle.h"
 #include "dm_manager.h"
 #include "scriptdelegate.h"
+#include "player_held_use.h"
+#include "chatfilter.h"
 
 extern Event EV_Player_EndLevel;
 extern Event EV_Player_GiveCheat;
@@ -185,6 +187,7 @@ private:
     int buttons;
     int new_buttons;
     int server_new_buttons;
+    PlayerHeldDoorUse m_heldDoorUse;
 
     float respawn_time;
     int   last_attack_button;
@@ -289,6 +292,7 @@ private:
     teamtype_t             dm_team;
     class SafePtr<DM_Team> current_team;
     float                  m_fTeamSelectTime;
+    float                  m_fSpawnpointRetryTime = 0.0f;
     class PlayerStart     *m_pLastSpawnpoint;
 
     //
@@ -323,6 +327,9 @@ public:
     static ScriptDelegate scriptDelegate_damage;
     static ScriptDelegate scriptDelegate_kill;
     static ScriptDelegate scriptDelegate_textMessage;
+    static ScriptDelegate scriptDelegate_keypress;
+    static ScriptDelegate scriptDelegate_serverCommand;
+    static ScriptDelegate scriptDelegate_changeTeam;
 
 public:
     int m_iNumObjectives;
@@ -368,6 +375,7 @@ public:
     ScriptThreadLabel m_killedLabel;
     bool              m_bConnected;
     str               m_lastcommand;
+    PlayerChatState   m_chat;
 
     VoteUpload *voteUpload;
 
@@ -569,6 +577,7 @@ public:
     void GetViewangles(Event *ev);
 
     void DoUse(Event *ev);
+    void TryHeldDoorUse();
     void Obituary(Entity *attacker, Entity *inflictor, int meansofdeath, int iLocation);
     void Killed(Event *ev) override;
     void Dead(Event *ev);
@@ -603,6 +612,7 @@ public:
     void InitTorsoStateTable(void);
     void LoadStateTable(void);
     void ResetState(Event *ev);
+    void NotifyStateWaiters(bool torsoChanged, bool legsChanged);
     void EvaluateState(State *forceTorso = NULL, State *forceLegs = NULL);
 
     void     CheckGround(void) override;
@@ -782,6 +792,7 @@ public:
     void AmmoAmountChanged(Ammo *ammo, int inclip = 0) override;
 
     void WaitForState(Event *ev);
+    void WaitForPlayerState(Event *ev);
     void SkipCinematic(Event *ev);
     void SetDamageMultiplier(Event *ev);
     void LogStats(Event *ev);
@@ -802,6 +813,8 @@ public:
     void GetTeamDialogPrefix(str& outPrefix);
     void PlayInstantMessageSound(const char *name);
     void EventDMMessage(Event *ev);
+    void EventKeypress(Event *ev);
+    void EventServerCommand(Event *ev);
     //====
     // Added in 2.30
     str GetBattleLanguageCondition() const;
@@ -880,6 +893,7 @@ public:
     void KilledPlayerInDeathmatch(Player *killed, meansOfDeath_t meansofdeath);
     void SetStopwatch(int iDuration, stopWatchType_t type = SWT_NORMAL);
     void BeginTempSpectator(void);
+    void WaitForSpawnpoint(void);
     void EndSpectator(void);
 
     PlayerStart *GetLastSpawnpoint() const { return m_pLastSpawnpoint; }
@@ -916,6 +930,7 @@ public:
     void  CancelInvulnerable();
     void  InitInvulnerable();
     void  TickTeamSpawn();
+    void  RetrySpawnpoint();
     bool  ShouldForceSpectatorOnDeath() const;
     bool  HasVehicle() const override;
     void  setContentsSolid() override;
@@ -1062,6 +1077,9 @@ inline void Player::Archive(Archiver& arc)
     arc.ArchiveVector(&m_vViewAng);
 
     arc.ArchiveInteger(&buttons);
+    if (arc.Loading()) {
+        m_heldDoorUse.Restore((buttons & BUTTON_USE) != 0);
+    }
     arc.ArchiveInteger(&new_buttons);
     arc.ArchiveInteger(&server_new_buttons);
     arc.ArchiveFloat(&respawn_time);

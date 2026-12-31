@@ -157,18 +157,9 @@ md5_process(md5_state_t *pms, const md5_byte_t *data /*[64]*/)
 #endif
 #if BYTE_ORDER <= 0		/* little-endian */
 	{
-	    /*
-	     * On little-endian machines, we can process properly aligned
-	     * data without copying it.
-	     */
-	    if (!((data - (const md5_byte_t *)0) & 3)) {
-		/* data are properly aligned */
-		X = (const md5_word_t *)data;
-	    } else {
-		/* not aligned */
-		memcpy(xbuf, data, 64);
-		X = xbuf;
-	    }
+            /* OpenMoHAA: avoid aliasing and alignment assumptions on byte buffers. */
+            memcpy(xbuf, data, sizeof(xbuf));
+            X = xbuf;
 	}
 #endif
 #if BYTE_ORDER == 0
