@@ -190,31 +190,41 @@ def exercise_teamwork(server, defense):
     fixture(server, defender, "duration", value=300)
     server.bot_command(first, "freezecontrols 0")
     server.bot_command(second, "freezecontrols 0")
-    server.expect(fr"bot objective: {second.name} use {PRIMARY_SITE}\b", 100)
-    guard = wait_for_observation(server, first, lambda state: 128 <= state.distance <= 384, "reach the guard area", 18)
-    handler = observe(server, second)
-    if handler.live or not handler.held or guard.held:
+    # A failed route can hand the bomb to the guard before either bot arrives.
+    # Require the retry if the original assignment changed.
+    start = server.offset
+    use = server.expect(fr"bot objective: ({first.name}|{second.name}) use {PRIMARY_SITE}\b", 100)
+    handler, guard = second, first
+    if use[1] == first.name:
+        route = server.output()[start:use.start()]
+        if f"bot objective: {second.name} could not reach {PRIMARY_SITE}" not in route:
+            raise AssertionError("The guard took the trigger from a reachable handler")
+        handler, guard = first, second
+
+    guard_state = wait_for_observation(server, guard, lambda state: 128 <= state.distance <= 384, "reach the guard area", 18)
+    handler_state = observe(server, handler)
+    if handler_state.live or not handler_state.held or guard_state.held:
         raise AssertionError("Expected the assigned handler alone to hold Use")
 
-    # The lower entity number no longer wins the tie while the other bot holds Use.
+    # Holding Use takes priority over the entity-number tie breaker.
     server.send("g_bot_objective_teamwork 0")
-    expect_goal(server, first, "plant", PRIMARY_SITE)
+    expect_goal(server, guard, "plant", PRIMARY_SITE)
     server.send("g_bot_objective_teamwork 1")
-    expect_goal(server, first, "guard", PRIMARY_SITE)
-    if not observe(server, second).held:
+    expect_goal(server, guard, "guard", PRIMARY_SITE)
+    if not observe(server, handler).held:
         raise AssertionError("Enabling teamwork interrupted the handler's Use")
-    if re.search(fr"bot objective: {first.name} use {PRIMARY_SITE}\b", server.output()):
+    if re.search(fr"bot objective: {guard.name} use {PRIMARY_SITE}\b", server.output()):
         raise AssertionError("The guard tried to use the handler's trigger")
     print("PASS only the handler uses the trigger and keeps it when teamwork is re-enabled", flush=True)
 
-    server.bot_command(second, "hurt 1000")
-    expect_goal(server, first, "plant", PRIMARY_SITE)
-    if observe(server, second, alive=0).live:
+    server.bot_command(handler, "hurt 1000")
+    expect_goal(server, guard, "plant", PRIMARY_SITE)
+    if observe(server, handler, alive=0).live:
         raise AssertionError("The handler completed planting before the handoff")
     fixture(server, defender, "duration", value=50)
-    server.expect(fr"bot objective: {first.name} use {PRIMARY_SITE}\b", 50)
+    server.expect(fr"bot objective: {guard.name} use {PRIMARY_SITE}\b", 50)
 
-    wait_for_observation(server, first, lambda state: state.live == 1, "plant the bomb", 15)
+    wait_for_observation(server, guard, lambda state: state.live == 1, "plant the bomb", 15)
     print("PASS the surviving bot takes over and plants through the stock trigger", flush=True)
 
 
