@@ -13,6 +13,8 @@ name: "Publish Release"
 # inventory has been verified.
 
 on:
+  # A missed push event can be recovered by dispatching against the original tag.
+  workflow_dispatch:
   push:
     tags:
       # Covers `v0.83.0` and `v0.83.0-rc.1` alike; the prerelease flag is derived from the tag
@@ -31,6 +33,7 @@ concurrency:
 jobs:
   identify:
     name: "Identify the release from its tag"
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     outputs:
       prerelease: ${{ steps.tag.outputs.prerelease }}
@@ -50,6 +53,29 @@ jobs:
             echo "::notice::${TAG} is a prerelease."
           else
             echo "::error::${TAG} is not a semver tag (expected vMAJOR.MINOR.PATCH[-rc.N])."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            cmake/identity.cmake
+            misc/setup/windows/app/Package.wxs
+      - name: Check engine and installer versions
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=${TAG#v}
+          version=${version%%-*}
+          installer=$(python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          print(ET.parse("misc/setup/windows/app/Package.wxs").find("{*}Package").attrib["Version"])
+          PY
+          )
+          if ! grep -Fxq "set(PROJECT_VERSION ${version})" cmake/identity.cmake || [[ "$installer" != "$version" ]]; then
+            echo "::error::Update the engine and Windows installer to ${version} before tagging."
             exit 1
           fi
 
@@ -77,9 +103,29 @@ jobs:
           PRERELEASE: ${{ needs.identify.outputs.prerelease }}
         run: |
           set -euo pipefail
-          flags=(--draft --generate-notes --title "${TAG}")
+          notes="$RUNNER_TEMP/release-notes.md"
+          awk -v heading="[${TAG#v}]" '
+            /^## / { if (printing) exit; printing = ($2 == heading); next }
+            printing { print }
+          ' CHANGELOG.md > "$notes"
+          flags=(--draft --verify-tag --title "OpenMoHAA ${TAG}")
+          if grep -q '[^[:space:]]' "$notes"; then
+            flags+=(--notes-file "$notes")
+          else
+            flags+=(--generate-notes)
+          fi
           if [[ "${PRERELEASE}" == "true" ]]; then
             flags+=(--prerelease)
+          fi
+          # A maintainer can prepare an empty draft while Actions is unavailable.
+          # Only an explicit dispatch may resume it, never a partial upload.
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            draft=$(gh api "repos/${GH_REPO}/releases" --paginate \
+              --jq ".[] | select(.tag_name == \"${TAG}\" and .draft and .prerelease == ${PRERELEASE} and (.assets | length) == 0) | .id")
+            if [[ "$draft" =~ ^[0-9]+$ ]]; then
+              echo "::notice::Using the existing empty draft for ${TAG}."
+              exit 0
+            fi
           fi
           gh release create "${TAG}" "${flags[@]}"
 
@@ -229,9 +275,18 @@ jobs:
             -linux-i686.zip \
             -linux-arm64.zip \
             -linux-armhf.zip \
+            -linux-powerpc.zip \
+            -linux-ppc64.zip \
+            -linux-ppc64el.zip \
             -windows-x64.zip \
             -windows-x86.zip \
             -windows-arm64.zip \
+            -windows-x64-pdb.zip \
+            -windows-x86-pdb.zip \
+            -windows-arm64-pdb.zip \
+            -windows-x64.msi \
+            -windows-x86.msi \
+            -windows-arm64.msi \
             -macos-multiarch-arm64-x86_64.zip
           do
             count=$(cut -f1 assets.tsv | grep -c -- "${suffix}\$" || true)

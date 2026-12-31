@@ -2,7 +2,7 @@
     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util"
 >
     <Package Name="OpenMoHAA" Manufacturer="OpenMoHAA"
-        Version="0.0.1" UpgradeCode="66545884-bb0a-4fa3-a1d4-1bc15f02b901" Scope="perMachine">
+        Version="0.84.0" UpgradeCode="66545884-bb0a-4fa3-a1d4-1bc15f02b901" Scope="perMachine">
         <MajorUpgrade AllowSameVersionUpgrades="yes" IgnoreLanguage="yes"
             DowngradeErrorMessage="Can't install a lower version" />
         <MediaTemplate EmbedCab="yes" />

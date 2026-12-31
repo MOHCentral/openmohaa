@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.84.0] - 2026-12-31
+
+OpenMoHAA 0.84.0 brings automatic map downloads, Objective bots that can plant and defuse bombs, and per-admin permissions to the MOHCentral fork. It covers Allied Assault, Spearhead and Breakthrough.
+
+### Upgrading
+
+- **Keep your original game files.** The downloads contain the engine and game modules. Back up your saves, configs and mods, then update the executables and modules together.
+- **Choose the right download.** On Windows, use the MSI or portable ZIP for your architecture. The `-pdb.zip` files contain debugging symbols. The macOS ZIP supports both Apple silicon and Intel. On Linux, choose the ZIP for your CPU.
+- **Pure Allied Assault servers.** If the server uses `sv_pure 1`, join with OpenMoHAA. The retail client omits its version, so the server now explains the incompatibility before the map loads. This change excludes the demo. PK3 checks still apply.
+
+### Players
+
+- Servers can advertise a `pr_downloads` file list. The client checks local PK3s and downloads missing or mismatched files. If a map is still missing, MOH-DB Fast-DL shows progress while you stay connected. Set `cl_fastdl 0` to turn off that fallback.
+- Use `cg_chat 0` to mute multiplayer chat and voice messages while keeping kill and objective notices. Discord Rich Presence is on by default. Set `cl_discordRichPresence 0` to disable it. Joining through Discord is opt-in.
+- Try `ui_hud_scale 1.25` for a larger HUD, `cg_crosshair_size 24` for a fixed crosshair size or `cl_damageflash 0.25` for a lighter damage flash. Hold-to-open doors (`cl_holdusedoors 1`) and saved console history (`con_historyPersist 1`) are optional.
+
+### Server operators and mod authors
+
+- On Objective maps, enable planting and defusing with `set g_bot_objectives 1`. Add `set g_bot_objective_teamwork 1` so one bot handles the bomb while others guard or pick a different site. Both settings default to off.
+- Choose bot skill and loadouts per player. The [bot guide](https://github.com/MOHCentral/openmohaa/blob/v0.84.0/docs/markdown/03-configuration/03-configuration-bots.md) explains how to let bots crouch, open doors, take cover, aim grenades ahead of moving targets, recover from blocked routes and navigate custom maps.
+- Grant individual admins specific commands and configure bans, mutes, votes and ping limits. **Reborn admins.ini files require a manual import.** Back up the account files, run `sv_admin_import admins.ini` in the server console and check permissions with `sv_admin_list`. Importing ends active admin sessions.
+- Measure frame and snapshot times with `sv_perf reset`, `sv_perf` and `sv_perf stop`. The 40 Hz profile remains experimental. See the [server guide](https://github.com/MOHCentral/openmohaa/blob/v0.84.0/docs/markdown/03-configuration/02-configuration-server.md) for configuration and migration details.
+- Scripts can register console commands with [`registercmd`](https://github.com/MOHCentral/openmohaa/blob/v0.84.0/docs/markdown/04-coding/02-scripting/02-registercmd.md) and wait for player state changes.
+
+### Fixes
+
+- Fixed occupied team spawns, missing Tug of War compass markers, objective text localization and stopwatch state after loading a save.
+- Fixed server browser cancellation, Windows console handling, demo name completion and OpenGL rendering issues. Linux and macOS ZIPs now preserve executable permissions for the game, server and launchers.
+
+Thanks to the players, server operators, mod authors and [contributors](https://github.com/MOHCentral/openmohaa/graphs/contributors) who reported, reproduced and fixed issues across [milestones 1–10](https://github.com/MOHCentral/openmohaa/milestones?state=closed).
+
+## [0.83.0] - 2026-09-05
+
 ### Added
 
 #### Server
@@ -894,7 +927,9 @@ If you have issues, executing `set g_navigation_legacy 1` command and then reloa
 
 - This is the first public release on GitHub with CMake support. Dedicated-only binaries.
 
-[unreleased]: https://github.com/openmoh/openmohaa/compare/v0.82.1...HEAD
+[unreleased]: https://github.com/MOHCentral/openmohaa/compare/v0.84.0...HEAD
+[0.84.0]: https://github.com/MOHCentral/openmohaa/releases/tag/v0.84.0
+[0.83.0]: https://github.com/MOHCentral/openmohaa/releases/tag/v0.83.0
 [0.82.1]: https://github.com/openmoh/openmohaa/compare/v0.82.0...v0.82.1
 [0.82.0]: https://github.com/openmoh/openmohaa/compare/v0.81.1...v0.82.0
 [0.81.1]: https://github.com/openmoh/openmohaa/compare/v0.81.0...v0.81.1
