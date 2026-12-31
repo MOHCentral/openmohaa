@@ -27,43 +27,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../gamespy/sv_gamespy.h"
 
 static char last_mapname[ MAX_QPATH ];
-static int g_iSvsTimeFixupCount;
-static int *g_piSvsTimeFixups[ 2048 ];
-
-/*
-===============
-SV_ClearSvsTimeFixups
-===============
-*/
-void SV_ClearSvsTimeFixups( void )
-{
-	g_iSvsTimeFixupCount = 0;
-}
-
-/*
-===============
-SV_FinishSvsTimeFixups
-===============
-*/
-void SV_FinishSvsTimeFixups( void )
-{
-	int i;
-	for( i = 0; i < g_iSvsTimeFixupCount; i++ )
-	{
-		*g_piSvsTimeFixups[ i ] = svs.time;
-	}
-	SV_ClearSvsTimeFixups();
-}
-
-/*
-===============
-SV_AddSvsTimeFixup
-===============
-*/
-void SV_AddSvsTimeFixup( int *piTime )
-{
-	g_piSvsTimeFixups[ g_iSvsTimeFixupCount++ ] = piTime;
-}
 
 void SV_SendConfigstring( client_t *client, int index );
 
@@ -140,6 +103,13 @@ char *SV_GetConfigstring( int index )
 	return buffer;
 }
 
+static void SV_WarnSoundTableFull( const char *name ) {
+	if( !sv.soundOverflowWarned ) {
+		Com_Printf( "WARNING: SV_SoundIndex: sound table full, skipping new sounds (first: %s)\n", name );
+		sv.soundOverflowWarned = qtrue;
+	}
+}
+
 /*
 ================
 SV_FindIndex
@@ -189,6 +159,12 @@ int SV_FindIndex( const char *name, int start, int max, qboolean create ) {
 	}
 
 	if( result == max ) {
+		// Sound indices occupy nine bits on the wire. Keep the existing
+		// mappings valid for queued sounds and loops when the table fills.
+		if( start == CS_SOUNDS ) {
+			SV_WarnSoundTableFull( name );
+			return 0;
+		}
 		Com_Error( 1, "SV_FindIndex: overflow  max%d create%d  name %s", max, create, name );
 	}
 
@@ -579,6 +555,8 @@ void SV_ClearServer(void) {
 			Z_Free( sv.configstrings[i] );
 		}
 	}
+	// A temporary sound from the old map must not expire a newly reused slot.
+	Com_Memset( svs.nonpvs_sound_cache, 0, sizeof(svs.nonpvs_sound_cache) );
 	Com_Memset (&sv, 0, sizeof(sv));
 	sv.frameTime = 1.0 / SV_FrameRate();
 }
@@ -1314,25 +1292,10 @@ int SV_PVSSoundIndex( const char *name, qboolean streamed )
 	}
 
 	if( i == max ) {
-		int found = 0;
-
-		// Remove existing sound indexes
-		for (i = 1; i < max; i++) {
-			if (svs.nonpvs_sound_cache[i].inUse) {
-				if (!found) {
-					found = i;
-				}
-
-				svs.nonpvs_sound_cache[i].inUse = qfalse;
-				SV_SetConfigstring(CS_SOUNDS + i, NULL);
-			}
-		}
-
-		if (!found) {
-			return 0;
-		}
-
-		i = found;
+		// Temporary slots may still be referenced by this frame. Let
+		// SV_CleanupNonPVSSound release them after their normal lifetime.
+		SV_WarnSoundTableFull( name );
+		return 0;
 	}
 
 	svs.nonpvs_sound_cache[i].inUse = qtrue;

@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 void G_InitConsoleCommands(void);
 
 qboolean G_ProcessClientCommand(gentity_t *ent);
+bool G_IsScriptCommandNameAllowed(const char *name);
 
 //===============
 // Added in OPM

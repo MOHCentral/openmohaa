@@ -109,7 +109,9 @@ protected:
     void StuffCommand(Event *ev);
     void KillEnt(Event *ev);
     void GetEntByEntnum(Event *ev); // Added in 2.30
+    void GetMapEntity(Event *ev);
     void RemoveEnt(Event *ev);
+    void RemoveMapEntity(Event *ev);
     void KillClass(Event *ev);
     void RemoveClass(Event *ev);
     void CameraCommand(Event *ev);

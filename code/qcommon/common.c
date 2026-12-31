@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "q_shared.h"
 #include "qcommon.h"
 #include "q_version.h"
+#include "frame_pacing.h"
 #include <setjmp.h>
 #ifndef _WIN32
 #include <netinet/in.h>
@@ -42,6 +43,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../corepp/tiki.h"
 
 #ifndef DEDICATED
+#  include "../client/keys.h"
 #  include "../uilib/ui_public.h"
 #endif
 
@@ -1307,6 +1309,11 @@ int Com_EventLoop( void ) {
 			case SE_KEY:
 				CL_KeyEvent( ev.evValue, ev.evValue2, ev.evTime );
 			break;
+			case SE_KEY_CLEAR:
+#ifndef DEDICATED
+				Key_ClearStates();
+#endif
+			break;
 			case SE_CHAR:
 				CL_CharEvent( ev.evValue );
 			break;
@@ -2241,7 +2248,8 @@ void Com_Frame( void ) {
 
 	int		msec, minMsec;
 	int		timeVal, timeValSV;
-	static int	lastTime = 0, bias = 0;
+	static int lastTime = 0;
+	static framePacing_t pacing;
  
 	int		timeBeforeFirstEvents;
 	int		timeBeforeServer;
@@ -2294,35 +2302,19 @@ void Com_Frame( void ) {
 		timeBeforeFirstEvents = Sys_Milliseconds ();
 	}
 
-    // Figure out how much time we have
-    if (!com_timedemo->integer)
-    {
-        if (com_dedicated->integer)
-            minMsec = SV_FrameMsec();
-        else
-        {
-            if (com_minimized->integer && com_maxfpsMinimized->integer > 0)
-                minMsec = 1000 / com_maxfpsMinimized->integer;
-            else if (com_unfocused->integer && com_maxfpsUnfocused->integer > 0)
-                minMsec = 1000 / com_maxfpsUnfocused->integer;
-            else if (com_maxfps->integer > 0)
-                minMsec = 1000 / com_maxfps->integer;
-            else
-                minMsec = 1;
-
-            timeVal = com_frameTime - lastTime;
-            bias += timeVal - minMsec;
-
-            if (bias > minMsec)
-                bias = minMsec;
-
-            // Adjust minMsec if previous frame took too long to render so
-            // that framerate is stable at the requested value.
-            minMsec -= bias;
+    if (com_timedemo->integer || com_dedicated->integer) {
+        pacing.fps = 0;
+        minMsec = com_timedemo->integer ? 1 : SV_FrameMsec();
+    } else {
+        int cap = com_maxfps->integer;
+        if (com_minimized->integer && com_maxfpsMinimized->integer > 0) {
+            cap = com_maxfpsMinimized->integer;
+        } else if (com_unfocused->integer && com_maxfpsUnfocused->integer > 0) {
+            cap = com_maxfpsUnfocused->integer;
         }
+
+        minMsec = Com_FrameInterval(&pacing, cap, (unsigned int)com_frameTime - (unsigned int)lastTime);
     }
-    else
-        minMsec = 1;
 
     do
     {
