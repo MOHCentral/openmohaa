@@ -439,6 +439,7 @@ void SV_Startup( void ) {
 	SV_ClientsAlloc();
 
 	svs.initialized = qtrue;
+	SV_AdminStartup();
 	memset( last_mapname, 0, sizeof( last_mapname ) );
 
 	SV_InitGamespy();

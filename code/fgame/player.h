@@ -375,6 +375,7 @@ public:
     ScriptThreadLabel m_killedLabel;
     bool              m_bConnected;
     str               m_lastcommand;
+    int               m_iAdminRights = 0;
     PlayerChatState   m_chat;
 
     VoteUpload *voteUpload;

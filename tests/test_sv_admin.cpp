@@ -1,0 +1,340 @@
+/*
+===========================================================================
+Copyright (C) 2026 the OpenMoHAA team
+
+This file is part of OpenMoHAA source code.
+
+OpenMoHAA source code is free software; you can redistribute it
+and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation; either version 2 of the License,
+or (at your option) any later version.
+
+OpenMoHAA source code is distributed in the hope that it will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with OpenMoHAA source code; if not, write to the Free Software
+Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+===========================================================================
+*/
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "../code/server/server.h"
+#include "../code/server/sv_admin_hash.h"
+
+#define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); std::exit(1); } } while (0)
+
+// Exercise the actual server module with deterministic engine boundaries.
+static client_t clients[2];
+static game_export_t gameExports;
+static int now, rights, kicked = -1;
+static std::map<std::string, xcommand_t> commands;
+static std::vector<std::string> tokens;
+static std::string raw, reply, queued, setting;
+static char filename[] = "test_sv_admin.cfg";
+static cvar_t adminConfig;
+
+extern "C" {
+serverStatic_t svs;
+server_t sv;
+game_export_t *ge = &gameExports;
+serverBan_t serverBans[SERVER_MAXBANS];
+int serverBansCount;
+
+cvar_t *Cvar_Get(const char *name, const char *value, int)
+{
+    CHECK(!strcmp(name, "sv_adminFile") && !strcmp(value, "admins.cfg"));
+    adminConfig.string = filename;
+    return &adminConfig;
+}
+
+char *Cvar_VariableString(const char *) { static char home[] = "."; return home; }
+const char *FS_GetCurrentGameDir() { return "main"; }
+char *FS_BuildOSPath(const char *, const char *, const char *) { return filename; }
+qboolean FS_CreatePath(const char *) { return qfalse; }
+void Cmd_AddCommand(const char *name, xcommand_t fn) { commands[name] = fn; }
+int Sys_Milliseconds() { return now; }
+qboolean Sys_RandomBytes(byte *data, int n)
+{
+    for (int i = 0; i < n; ++i) data[i] = (byte)i;
+    return qtrue;
+}
+void Cmd_TokenizeString(const char *s)
+{
+    raw = s;
+    tokens.clear();
+    std::istringstream input(raw);
+    for (std::string word; input >> word;) tokens.push_back(word);
+}
+int Cmd_Argc() { return (int)tokens.size(); }
+char *Cmd_Cmd() { return raw.data(); }
+char *Cmd_Argv(int i) { static char empty[] = ""; return i < Cmd_Argc() ? tokens[i].data() : empty; }
+char *Cmd_ArgsFrom(int i)
+{
+    static std::string args;
+    args.clear();
+    for (; i < Cmd_Argc(); ++i) {
+        if (!args.empty()) args += " ";
+        args += tokens[i];
+    }
+    return args.data();
+}
+void Cbuf_AddText(const char *s) { queued = s; }
+void Cmd_ExecuteString(const char *s) { queued = s; }
+qboolean Com_SanitizeName(const char *in, char *out, size_t len)
+{
+    Q_strncpyz(out, in, (int)len);
+    return qfalse;
+}
+void Cvar_Set(const char *name, const char *value) { setting = std::string(name) + "=" + value; }
+void Cvar_SetLatched(const char *name, const char *value) { Cvar_Set(name, value); }
+qboolean SV_GameCommand()
+{
+    CHECK(tokens.size() == 3 && tokens[0] == "sv_setadminrights");
+    if (tokens[1] == "0") rights = atoi(Cmd_Argv(2));
+    return qtrue;
+}
+void QDECL SV_SendServerCommand(client_t *, const char *fmt, ...)
+{
+    char message[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(message, sizeof(message), fmt, ap);
+    va_end(ap);
+    reply = message;
+}
+void SV_DropClient(client_t *cl, const char *) { kicked = (int)(cl - clients); }
+void SV_KickClientForReason(client_t *cl, const char *reason) { SV_DropClient(cl, reason); }
+const char *NET_AdrToString(netadr_t) { return "192.0.2.1"; }
+qboolean NET_CompareBaseAdr(netadr_t a, netadr_t b)
+{
+    return !memcmp(a.ip, b.ip, sizeof(a.ip)) ? qtrue : qfalse;
+}
+}
+
+static void Console(const char *s)
+{
+    Cmd_TokenizeString(s);
+    commands.at(tokens[0])();
+}
+
+static bool Client(const std::string& s, int slot = 0, bool ok = true)
+{
+    reply.clear();
+    queued.clear();
+    setting.clear();
+    kicked = -1;
+    Cmd_TokenizeString(s.c_str());
+    return SV_AdminClientCommand(&clients[slot], ok);
+}
+
+static void Hashes()
+{
+    const std::string longPassword(120, 'a');
+    struct Vector { const char *password; unsigned rounds; const char *expected; };
+    const Vector vectors[] = {
+        {"password", 1, "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"},
+        {"password", 2, "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"},
+        {"password", 4096, "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"},
+        {longPassword.c_str(), 100, "38a7aa2d173660804e5cd0d82b7bf178afbb115f52b69bf6f3519193a407965f"}
+    };
+    for (const auto& v : vectors) {
+        adminHash_t job;
+        SV_AdminHashStart(&job, v.password, (const byte *)"salt", 4, v.rounds);
+        while (job.remaining) SV_AdminHashStep(&job, 13);
+        byte expected[32];
+        for (int i = 0; i < 32; ++i) {
+            expected[i] = (byte)strtoul(std::string(v.expected + i * 2, 2).c_str(), nullptr, 16);
+        }
+        CHECK(SV_AdminDigestEqual(job.digest, expected));
+        // Exercise every differing byte, including the first and last. Timing
+        // thresholds would make this test machine-dependent.
+        for (auto& b : expected) {
+            b ^= 1;
+            CHECK(!SV_AdminDigestEqual(job.digest, expected));
+            b ^= 1;
+        }
+    }
+}
+
+static void Permissions()
+{
+    const std::map<std::string, int> masks = {
+        {"ad_protname", 1}, {"ad_unprotname", 1}, {"ad_listprotnames", 1}, {"ad_map", 2},
+        {"ad_restart", 4}, {"ad_gametype", 8}, {"ad_fraglimit", 16}, {"ad_timelimit", 16},
+        {"ad_kick", 32}, {"ad_kickr", 32}, {"ad_clientkick", 32}, {"ad_clientkickr", 32},
+        {"ad_banip", 128}, {"ad_banipr", 128}, {"ad_banid", 128}, {"ad_banidr", 128},
+        {"ad_banname", 128}, {"ad_listips", 384}, {"ad_listnames", 384}, {"ad_unbanip", 256},
+        {"ad_unbanname", 256}, {"ad_chatfilteradd", 512}, {"ad_chatfilterremove", 512},
+        {"ad_listchatfilter", 512}, {"ad_dischat", 512}, {"ad_listadmins", 2048}, {"ad_rcon", 4096}
+    };
+    CHECK(ACCESSLEVEL_MAX == 16383 && ACCESSLEVEL_BADCMD == 64 && ACCESSLEVEL_ADMINPROCMD == 1024);
+    for (const auto& [cmd, mask] : masks) {
+        CHECK(!SV_AdminAllowed(cmd.c_str(), 0));
+        CHECK(SV_AdminAllowed(cmd.c_str(), ACCESSLEVEL_MAX));
+        for (int bit = 1; bit <= ACCESSLEVEL_MAX; bit <<= 1) {
+            CHECK(SV_AdminAllowed(cmd.c_str(), bit) == !!(mask & bit));
+        }
+    }
+    CHECK(!SV_AdminAllowed("ad_unknown", ACCESSLEVEL_MAX));
+}
+
+static const std::string entry =
+    "login=mod hash=pbkdf2_sha256:100000:000102030405060708090a0b0c0d0e0f:"
+    "a20061acb94e8a8d2c0c52a898f8e8c604dccef7306c5180d9b2f85a91581452 access=";
+
+static void Load(const std::string& data)
+{
+    std::ofstream(filename, std::ios::binary) << data;
+    Console("sv_admin_reload");
+}
+
+static void Sessions()
+{
+    CHECK(Client("ad_login mod fixture") && reply.empty());
+    CHECK(!Client("say ordinary"));
+    CHECK(Client("dmmessage 0 ad_login mod fixture") && reply.find("fixture") == std::string::npos);
+    CHECK(Client("sv_setadminrights 0 16383") && !rights);
+    CHECK(Client("sv_admin_add root test 16383") && !rights);
+    char info[] = "\\name\\Plain\\ad_login\\one\\AD_LOGIN\\two\\ad_password\\private";
+    SV_AdminStripUserinfo(info);
+    CHECK(!strcmp(info, "\\name\\Plain"));
+
+    for (auto suffix : std::vector<std::string>{"0", "-1", "16384", "32junk", "32 extra", "32\n" + entry + "16"}) {
+        Load(entry + suffix);
+        CHECK(Client("ad_login mod fixture") && reply.empty());
+    }
+    for (auto bad : {"1000001", "99999", "1234x"}) {
+        auto malformed = entry + "32";
+        malformed.replace(malformed.find("100000"), 6, bad);
+        Load(malformed);
+        CHECK(Client("ad_login mod fixture") && reply.empty());
+    }
+    Load(entry.substr(0, entry.find(" access=") - 1) + " access=32");
+    CHECK(Client("ad_login mod fixture") && reply.empty());
+    Load(entry + "32\n" + std::string(256, '#'));
+    CHECK(Client("ad_login mod fixture") && reply.empty());
+    Load("login=mod password=plaintext access=32");
+    CHECK(Client("ad_login mod fixture") && reply.empty());
+    Load("# comment\r\n" + entry + "32\r\n");
+    CHECK(Client("ad_login mod fixture", 0, false) && reply.empty());
+    CHECK(Client("ad_login mod fixture"));
+    SV_AdminReset(clients);
+    SV_AdminFrame();
+    CHECK(!rights);
+    for (int i = 0; i < 4; ++i) {
+        CHECK(Client(i == 0 ? "ad_login unknown fixture" : "ad_login mod wrong"));
+        SV_AdminFrame();
+        CHECK(reply.find("Invalid login") != std::string::npos && !rights);
+    }
+    SV_AdminReset(clients);
+    ++clients[0].netchan.remoteAddress.port;
+    CHECK(Client("ad_login mod fixture") && reply.find("Too many") != std::string::npos);
+    clients[1].netchan.remoteAddress.ip[3] = 2;
+    CHECK(Client("ad_login mod fixture", 1) && reply.find("Checking") != std::string::npos);
+    Console("sv_admin_reload");
+    SV_AdminFrame();
+    CHECK(Client("ad_clientkick 0", 1) && kicked == -1);
+    now += 60000;
+    strcpy(clients[0].lastClientCommandString, "AD_LOGIN MOD fixture");
+    CHECK(Client("AD_LOGIN MOD fixture"));
+    CHECK(!clients[0].lastClientCommandString[0] && !*Cmd_Argv(2) && !*Cmd_Cmd());
+    SV_AdminFrame();
+    CHECK(rights == 32);
+    CHECK(Client("ad_map dm/mohdm1") && queued.empty() && reply.find("denied") != std::string::npos);
+    CHECK(Client("ad_clientkickr 1 bad;quit") && kicked == -1);
+    CHECK(Client("ad_clientkick 1") && kicked == 1);
+    CHECK(Client("ad_logout") && rights == 0);
+    CHECK(Client("ad_clientkick 1") && kicked == -1);
+    Client("ad_login mod fixture");
+    SV_AdminFrame();
+    CHECK(rights == 32);
+    SV_AdminReset(clients);
+    CHECK(!rights && Client("ad_clientkick 1") && kicked == -1);
+}
+
+static void Dispatch()
+{
+    Load(entry + "16383");
+    Client("ad_login mod fixture");
+    SV_AdminFrame();
+    CHECK(rights == ACCESSLEVEL_MAX);
+    for (auto bad : {"ad_map ../cfg", "ad_map dm/test;quit", "ad_restart extra", "ad_gametype 0",
+                     "ad_fraglimit -1", "ad_timelimit 2147483648", "ad_kickr other", "ad_clientkick 1x",
+                     "ad_banip example.org", "ad_banid 1;quit", "ad_unbanip 1", "ad_rcon say test\nquit"}) {
+        CHECK(Client(bad) && queued.empty() && setting.empty() && kicked == -1);
+        CHECK(reply.find("Invalid") != std::string::npos);
+    }
+    CHECK(Client("ad_map dm/mohdm1") && queued == "map dm/mohdm1\n");
+    CHECK(Client("ad_restart") && queued == "restart\n");
+    CHECK(Client("ad_gametype 2") && setting == "g_gametype=2");
+    CHECK(Client("ad_fraglimit 10") && setting == "fraglimit=10");
+    CHECK(Client("ad_timelimit 12") && setting == "timelimit=12");
+    CHECK(Client("ad_kickr other reason") && kicked == 1);
+    CHECK(Client("ad_banidr 1 test") && queued == "banaddr 192.0.2.1 test");
+    CHECK(Client("ad_unbanip 192.0.2.1") && queued.find("bandel ") == 0);
+    CHECK(Client("ad_rcon status") && queued == "status\n");
+    CHECK(Client("ad_listadmins") && reply.find("mod") != std::string::npos);
+    CHECK(Client("ad_protname other") && kicked == -1 && SV_AdminNameAllowed(nullptr, "other"));
+    CHECK(Client("ad_protname Reserved") && !SV_AdminNameAllowed(nullptr, "reserved"));
+    CHECK(SV_AdminNameAllowed(clients, "Reserved"));
+    CHECK(Client("ad_unprotname Reserved") && SV_AdminNameAllowed(nullptr, "reserved"));
+    CHECK(Client("ad_banname other") && kicked == 1 && !SV_AdminNameAllowed(nullptr, "OTHER"));
+    CHECK(Client("ad_unbanname other") && SV_AdminNameAllowed(nullptr, "other"));
+    CHECK(Client("ad_chatfilteradd test") && Client("dmmessage 0 TEST", 1));
+    CHECK(Client("ad_chatfilterremove test") && !Client("dmmessage 0 TEST", 1));
+    CHECK(Client("ad_dischat 1") && Client("say hi", 1));
+    SV_AdminReset(clients + 1);
+    CHECK(!Client("say hi", 1));
+    Load("");
+    CHECK(!rights && Client("ad_login mod fixture") && reply.empty());
+}
+
+static void Persistence()
+{
+    Console("sv_admin_add owner temporary-fixture 38");
+    std::ifstream file(filename);
+    std::string line;
+    std::getline(file, line);
+    file.close();
+    CHECK(line.find("login=owner hash=pbkdf2_sha256:600000:") == 0);
+    CHECK(line.find("temporary-fixture") == std::string::npos);
+    Console("sv_admin_reload");
+    now += 60000;
+    Client("ad_login owner temporary-fixture");
+    SV_AdminFrame();
+    CHECK(rights == 38);
+    Console("sv_admin_del owner");
+    CHECK(!rights && std::ifstream(filename).peek() == EOF);
+}
+
+int main()
+{
+    std::remove(filename);
+    svs.clients = clients;
+    svs.iNumClients = 2;
+    sv.state = SS_GAME;
+    for (auto& cl : clients) {
+        cl.state = CS_ACTIVE;
+        cl.netchan.remoteAddress.type = NA_IP;
+    }
+    strcpy(clients[1].name, "other");
+    SV_AdminRegister();
+    SV_AdminStartup();
+    Hashes();
+    Permissions();
+    Sessions();
+    Dispatch();
+    Persistence();
+    std::remove(filename);
+    return 0;
+}

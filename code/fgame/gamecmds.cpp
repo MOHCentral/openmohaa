@@ -164,6 +164,21 @@ qboolean G_ConsoleCommand(void)
     try {
         cmd = gi.Argv(0);
 
+        // Only the engine console enters here. Client commands use G_ProcessClientCommand.
+        if (!Q_stricmp(cmd, "sv_setadminrights")) {
+            if (gi.Argc() == 3) {
+                int slot = atoi(gi.Argv(1));
+                int rights = atoi(gi.Argv(2));
+                if (slot >= 0 && slot < game.maxclients && rights >= 0 && rights <= 16383) {
+                    Entity *entity = g_entities[slot].entity;
+                    if (entity && entity->IsSubclassOfPlayer()) {
+                        static_cast<Player *>(entity)->m_iAdminRights = rights;
+                    }
+                }
+            }
+            return qtrue;
+        }
+
         // These commands must never enter the shared client command table.
         if (G_ChatFilterCommand(cmd)) {
             return qtrue;

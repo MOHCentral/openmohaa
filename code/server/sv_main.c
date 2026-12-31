@@ -1156,6 +1156,7 @@ void SV_Frame( int msec ) {
 		return;
 	}
 
+	SV_AdminFrame();
 	SV_NET_UpdateAllNetProfileInfo();
 
 	// allow pause if only the local client is connected

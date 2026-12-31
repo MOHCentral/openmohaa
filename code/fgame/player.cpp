@@ -12678,16 +12678,12 @@ void Player::Postthink(void)
 
 void Player::AdminRights(Event *ev)
 {
-    // FIXME: Admin manager ?
-    ev->AddInteger(0);
-    UNIMPLEMENTED();
+    ev->AddInteger(m_iAdminRights);
 }
 
 void Player::IsAdmin(Event *ev)
 {
-    // FIXME: Admin manager ?
-    ev->AddInteger(0);
-    UNIMPLEMENTED();
+    ev->AddInteger(m_iAdminRights != 0);
 }
 
 void Player::BindWeap(Event *ev)

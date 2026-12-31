@@ -324,6 +324,7 @@ Servers can no longer make players run any command. Only a small number of safe 
 
 - Bots
 - IP ban (from ioquake3)
+- [Server admin accounts with scoped permissions](../03-configuration/02-configuration-server.md#sv_adminfile)
 - Improved logging: print client number / IP for each action, log name changes
 - More script commands for mods
 - Non-PVS optimization
@@ -423,5 +424,4 @@ This is a non-exhaustive list of objectives and planned features.
 - Anticheat
 - Autodownload
 - More feature for mods
-- Privileged commands
 - Stats system
