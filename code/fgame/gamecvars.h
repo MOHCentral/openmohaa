@@ -64,6 +64,7 @@ extern cvar_t *sv_rollangle;
 extern cvar_t *sv_cheats;
 extern cvar_t *sv_showbboxes;
 extern cvar_t *sv_showtags;
+extern cvar_t *sv_antistwh;
 
 extern cvar_t *sv_testloc_num;
 extern cvar_t *sv_testloc_secondary;
@@ -149,6 +150,8 @@ extern cvar_t *g_healthdrop;
 extern cvar_t *g_healrate;
 
 extern cvar_t *g_allowvote;
+extern cvar_t *g_votetimeout;
+extern cvar_t *g_voteprogress;
 extern cvar_t *g_monitor;
 extern cvar_t *g_monitorNum;
 
@@ -274,6 +277,9 @@ extern cvar_t *sv_numbots;
 extern cvar_t *sv_minPlayers;
 extern cvar_t *sv_sharedbots;
 
+extern cvar_t *g_bot_skill;
+extern cvar_t *g_bot_weapons;
+
 /**
  * @brief Minimum time to pause (bursting).
  */
@@ -349,6 +355,8 @@ extern cvar_t *g_instamsg_allowed;
 extern cvar_t *g_instamsg_minDelay;
 extern cvar_t *g_textmsg_allowed;
 extern cvar_t *g_textmsg_minDelay;
+extern cvar_t *g_chatFilterFile;
+extern cvar_t *g_badchatlimit;
 
 extern cvar_t *g_teambalance;
 

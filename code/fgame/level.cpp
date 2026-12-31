@@ -1132,7 +1132,7 @@ float Level::FrameDecay(float factorAt20Hz) const
 
 void Level::SpawnEntities(char *entities, int svsTime)
 {
-    int         inhibit, radnum = 0, count = 0;
+    int         inhibit, radnum = 0, count = 0, mapEntityNum = 0;
     const char *value;
     SpawnArgs   args;
     Listener   *listener;
@@ -1166,7 +1166,10 @@ void Level::SpawnEntities(char *entities, int svsTime)
     // parse world
     entities     = args.Parse(entities);
     spawn_entnum = ENTITYNUM_WORLD;
-    args.SpawnInternal();
+    listener = args.SpawnInternal();
+    if (listener && listener->isSubclassOf(Entity)) {
+        static_cast<Entity *>(listener)->mapEntityNum = mapEntityNum;
+    }
 
     gi.LoadResource("*147");
 
@@ -1183,6 +1186,8 @@ void Level::SpawnEntities(char *entities, int svsTime)
     inhibit = 0;
 
     for (entities = args.Parse(entities); entities != NULL; entities = args.Parse(entities)) {
+        // Count every BSP entity, including ones filtered out for this game mode.
+        ++mapEntityNum;
         // remove things (except the world) from different skill levels or deathmatch
         spawnflags = 0;
         value      = args.getArg("spawnflags");
@@ -1209,6 +1214,7 @@ void Level::SpawnEntities(char *entities, int svsTime)
 
                 ent         = (Entity *)listener;
                 ent->radnum = radnum;
+                ent->mapEntityNum = mapEntityNum;
 
                 Q_strncpyz(ent->edict->entname, ent->getClassID(), sizeof(ent->edict->entname));
 
@@ -1883,6 +1889,17 @@ void Level::InitVoteOptions()
         return;
     }
 
+    const auto load = [this](const char *name, auto parse) {
+        void *buffer = nullptr;
+        gi.FS_ReadFile(name, &buffer, qtrue);
+        (m_voteRules.*parse)(static_cast<const char *>(buffer));
+        if (buffer) {
+            gi.FS_FreeFile(buffer);
+        }
+    };
+    load("allowedvotes.cfg", &VotePolicy::Rules::LoadCommands);
+    load("allowedmaps.cfg", &VotePolicy::Rules::LoadMaps);
+
     m_voteOptions.SetupVoteOptions("callvote.cfg");
     // clear the vote time
     gi.setConfigstring(CS_VOTE_TIME, "");
@@ -1966,6 +1983,11 @@ bool Level::GetVoteOptionSubName(int index, int listIndex, str *outName)
     return m_voteOptions.GetVoteOptionSubName(index, listIndex, outName);
 }
 
+bool Level::ShowVoteProgress() const
+{
+    return g_voteprogress->integer || m_voteRules.Configured() || m_voteDuration != VotePolicy::StockDuration;
+}
+
 void Level::CheckVote(void)
 {
     gentity_t *ent;
@@ -2031,32 +2053,36 @@ void Level::CheckVote(void)
 
     level.m_numVoters = numVoters;
 
-    if ((svsFloatTime - svsStartFloatTime) * 1000 - m_voteTime >= 30000) {
-        G_PrintToAllClients(va("%s: %s\n", gi.CL_LV_ConvertString("Vote Failed"), m_voteName.c_str()));
-        m_voteTime = 0;
-        gi.setConfigstring(CS_VOTE_TIME, "");
-    } else if (m_voteYes > m_numVoters / 2) {
-        // Pass arguments to console
-        G_PrintToAllClients(va("%s: %s\n", gi.CL_LV_ConvertString("Vote Passed"), m_voteName.c_str()));
-        m_nextVoteTime = level.inttime + 3000;
-        m_voteTime     = 0;
-        gi.setConfigstring(CS_VOTE_TIME, "");
-    } else if (m_voteNo >= m_numVoters / 2) {
-        G_PrintToAllClients(va("%s: %s\n", gi.CL_LV_ConvertString("Vote Failed"), m_voteName.c_str()));
-        m_voteTime = 0;
-        gi.setConfigstring(CS_VOTE_TIME, "");
-    } else {
-        if (oldVoteYes != level.m_voteYes) {
-            gi.setConfigstring(CS_VOTE_YES, va("%i", level.m_voteYes));
-        }
+    const int remaining = m_voteDuration - (inttime - m_voteTime);
+    const auto tally = VotePolicy::Evaluate(m_voteYes, m_voteNo, m_numVoters, remaining);
+    const bool changed = oldNumVoters != m_numVoters || oldVoteYes != m_voteYes || oldVoteNo != m_voteNo;
+    const bool finished = tally.result != VotePolicy::Result::Pending;
+    if (ShowVoteProgress() && (finished || changed || inttime >= m_voteNextUpdate)) {
+        G_PrintToAllClients(va("Vote: %s | Yes %d (%d%%) No %d (%d%%) | %ds left\n",
+                               m_voteName.c_str(), m_voteYes, tally.yesPercent, m_voteNo, tally.noPercent,
+                               tally.secondsLeft));
+        m_voteNextUpdate = inttime + 5000;
+    }
 
-        if (oldVoteNo != level.m_voteNo) {
-            gi.setConfigstring(CS_VOTE_NO, va("%i", level.m_voteNo));
+    if (finished) {
+        const bool passed = tally.result == VotePolicy::Result::Passed;
+        G_PrintToAllClients(va("%s: %s\n", gi.CL_LV_ConvertString(passed ? "Vote Passed" : "Vote Failed"),
+                               m_voteName.c_str()));
+        if (passed) {
+            m_nextVoteTime = inttime + 3000;
         }
-
-        if (oldNumVoters != level.m_numVoters || oldVoteYes != level.m_voteYes || oldVoteNo != level.m_voteNo) {
-            gi.setConfigstring(CS_VOTE_UNDECIDED, va("%i", level.m_numVoters - (level.m_voteYes + level.m_voteNo)));
+        m_voteTime = 0;
+        if (g_protocol >= protocol_e::PROTOCOL_MOHTA_MIN) {
+            gi.setConfigstring(CS_VOTE_TIME, "");
         }
+    } else if (changed && g_protocol >= protocol_e::PROTOCOL_MOHTA_MIN) {
+        if (oldVoteYes != m_voteYes) {
+            gi.setConfigstring(CS_VOTE_YES, va("%i", m_voteYes));
+        }
+        if (oldVoteNo != m_voteNo) {
+            gi.setConfigstring(CS_VOTE_NO, va("%i", m_voteNo));
+        }
+        gi.setConfigstring(CS_VOTE_UNDECIDED, va("%i", m_numVoters - (m_voteYes + m_voteNo)));
     }
 }
 
@@ -2065,9 +2091,8 @@ void Level::SetupMaplist()
     const char *p;
     const char  delim[2] = {';', 0};
     cvar_t     *maplistVar;
-    int         gameTypeNum;
+    int         gameTypeNum = 0;
     char        buffer[1024];
-    char        gameTypeBuffer[12];
 
     if (!strstr(m_voteString.c_str(), "g_gametype")) {
         return;
@@ -2076,10 +2101,12 @@ void Level::SetupMaplist()
     Q_strncpyz(buffer, m_voteString.c_str(), sizeof(buffer));
 
     for (p = strtok(buffer, delim); p; p = strtok(NULL, delim)) {
-        if (strstr(p, "g_gametype")) {
-            gameTypeBuffer[0] = p[strlen(p) - 1];
-            gameTypeBuffer[1] = 0;
-            gameTypeNum       = atoi(gameTypeBuffer);
+        p += strspn(p, " \t");
+        if (!Q_stricmpn(p, "set ", 4)) {
+            p += 4;
+        }
+        if (!Q_stricmpn(p, "g_gametype ", 11)) {
+            gameTypeNum = atoi(p + 11);
         }
     }
 
@@ -2108,6 +2135,8 @@ void Level::SetupMaplist()
         gi.ExecuteConsoleCommand(EXEC_NOW, "exec maplist_lib.cfg");
         maplistVar = gi.Cvar_Get("ui_maplist_lib", "", 0);
         break;
+    default:
+        return;
     }
 
     gi.cvar_set("sv_maplist", maplistVar->string);

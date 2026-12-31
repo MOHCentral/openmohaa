@@ -168,6 +168,7 @@ protected:
     // Added in 2.0
     //
     cvar_t *m_scaleCvar;
+    float   m_hudScale;
 
     //
     // Added in OPM
@@ -259,6 +260,7 @@ public:
     //====
 
     void            SetVirtualScale(vec2_t out);
+    void            SetHudScale(float scale);
     void            SetDontLocalize();
     void            setParent(UIWidget *parent);
     class UIWidget *getParent(void);

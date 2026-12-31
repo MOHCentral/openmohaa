@@ -73,6 +73,7 @@ class EventQueueNode;
 #define EV_TIKIONLY   (1 << 4) // This command only applies to TIKI files
 #define EV_SCRIPTONLY (1 << 5) // This command only applies to SCRIPT files
 #define EV_SERVERCMD  (1 << 6) // Client : server command
+#define EV_EXPANSIONONLY (1 << 7) // Available to scripts in Spearhead and Breakthrough
 #define EV_DEFAULT    -1       // default flag
 #define EV_ZERO       0
 
@@ -313,10 +314,16 @@ public:
 #endif
 
 private:
-    static DataNode *DataNodeList;
+    static DataNode  *DataNodeList;
+    static DataNode **DataNodeTail;
 
 public:
     CLASS_PROTOTYPE(Event);
+
+    enum class RegistrationOrder {
+        Default,
+        Append
+    };
 
     static con_map<Event *, EventDef>         eventDefList;
     static con_arrayset<command_t, command_t> commandList;
@@ -384,7 +391,8 @@ public:
         // Uppercase arguments means optional.
         const char *argument_names,
         const char *documentation,
-        byte        type = EV_NORMAL
+        byte        type = EV_NORMAL,
+        RegistrationOrder order = RegistrationOrder::Default
     );
 
     Event& operator=(const Event& ev);

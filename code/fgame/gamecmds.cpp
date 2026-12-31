@@ -36,6 +36,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "playerbot.h"
 #include "consoleevent.h"
 #include "g_bot.h"
+#include "scriptmaster.h"
 
 typedef struct {
     const char *command;
@@ -81,7 +82,59 @@ consolecmd_t G_ConsoleCmds[] = {
     {NULL,              NULL,                 qfalse}
 };
 
+static const char *G_ForwardedCommands[] = {
+    "give", "god", "notarget", "noclip", "kill", "script", "ready", "notready",
+    "invprev", "invnext", "weapprev", "weapnext", "reload", "gameversion", "fov",
+    "holster", "safeholster", "safezoom", "zoomoff", "join_team", "spectator",
+    "primarydmweapon", "secondarydmweapon", "dmmessage", NULL
+};
+
 Container<commandmaster_t> commandMasters;
+
+bool G_IsScriptCommandNameAllowed(const char *name)
+{
+    if (!name || !*name || Event::Exists(name)) {
+        return false;
+    }
+
+    for (const char *p = name; *p; ++p) {
+        if (isspace((unsigned char)*p) || *p == ';') {
+            return false;
+        }
+    }
+
+    for (const consolecmd_t *cmd = G_ConsoleCmds; cmd->command; ++cmd) {
+        if (!Q_stricmp(name, cmd->command)) {
+            return false;
+        }
+    }
+
+    for (const char **cmd = G_ForwardedCommands; *cmd; ++cmd) {
+        if (!Q_stricmp(name, *cmd)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static qboolean G_RunRegisteredScriptCommand(Listener *self, const char *name)
+{
+    str key(name);
+    key.tolower();
+    ScriptThreadLabel *label = m_scriptCmds.findKeyValue(key);
+    if (!label || !label->IsSet()) {
+        return qfalse;
+    }
+
+    Event args;
+    for (int i = 1; i < gi.Argc(); ++i) {
+        args.AddToken(gi.Argv(i));
+    }
+
+    label->Execute(self, args);
+    return qtrue;
+}
 
 void G_InitConsoleCommands(void)
 {
@@ -91,30 +144,10 @@ void G_InitConsoleCommands(void)
     // the game server will interpret these commands, which will be automatically
     // forwarded to the server after they are not recognized locally
     //
-    gi.AddCommand("give", NULL);
-    gi.AddCommand("god", NULL);
-    gi.AddCommand("notarget", NULL);
-    gi.AddCommand("noclip", NULL);
-    gi.AddCommand("kill", NULL);
-    gi.AddCommand("script", NULL);
-    gi.AddCommand("ready", NULL);
-    gi.AddCommand("notready", NULL);
-    gi.AddCommand("invprev", NULL);
-    gi.AddCommand("invnext", NULL);
-    gi.AddCommand("weapprev", NULL);
-    gi.AddCommand("weapnext", NULL);
-    gi.AddCommand("reload", NULL);
-    gi.AddCommand("gameversion", NULL);
-    gi.AddCommand("fov", NULL);
-    gi.AddCommand("holster", NULL);
-    gi.AddCommand("safeholster", NULL);
-    gi.AddCommand("safezoom", NULL);
-    gi.AddCommand("zoomoff", NULL);
-    gi.AddCommand("join_team", NULL);
-    gi.AddCommand("spectator", NULL);
-    gi.AddCommand("primarydmweapon", NULL);
-    gi.AddCommand("secondarydmweapon", NULL);
-    gi.AddCommand("dmmessage", NULL);
+    for (const char **cmd = G_ForwardedCommands; *cmd; ++cmd) {
+        gi.AddCommand(*cmd, NULL);
+    }
+    G_InitChatFilter();
 
     for (cmds = G_ConsoleCmds; cmds->command != NULL; cmds++) {
         gi.AddCommand(cmds->command, NULL);
@@ -146,10 +179,19 @@ qboolean G_ConsoleCommand(void)
             return qtrue;
         }
 
+        // These commands must never enter the shared client command table.
+        if (G_ChatFilterCommand(cmd)) {
+            return qtrue;
+        }
+
         for (cmds = G_ConsoleCmds; cmds->command != NULL; cmds++) {
             if (!Q_stricmp(cmd, cmds->command)) {
                 return cmds->func(NULL);
             }
+        }
+
+        if (G_RunRegisteredScriptCommand(NULL, cmd)) {
+            return qtrue;
         }
 
         // Fixed in OPM
@@ -174,6 +216,39 @@ void G_ClientCommand(gentity_t *ent)
     catch (const char *error) {
         G_ExitWithError(error);
     }
+}
+
+void Player::EventKeypress(Event *ev)
+{
+    if (!scriptDelegate_keypress.HasListeners() && !scriptedEvents[SE_KEYPRESS].IsRegistered()) {
+        return;
+    }
+
+    Event *event = new Event;
+    event->AddEntity(this);
+    event->AddInteger(ev->NumArgs() ? reborn::ParseKeyId(ev->GetString(1).c_str()) : 0);
+    scriptDelegate_keypress.Trigger(this, *event);
+    scriptedEvents[SE_KEYPRESS].Trigger(event);
+}
+
+void Player::EventServerCommand(Event *ev)
+{
+    if (!scriptDelegate_serverCommand.HasListeners() && !scriptedEvents[SE_SERVERCOMMAND].IsRegistered()) {
+        return;
+    }
+
+    // scmd is an explicit script notification. Never run its payload as a console command.
+    std::string command, args;
+    if (!reborn::ParseServerCommand(*ev, command, args)) {
+        return;
+    }
+
+    Event *event = new Event;
+    event->AddEntity(this);
+    event->AddString(command.c_str());
+    event->AddString(args.c_str());
+    scriptDelegate_serverCommand.Trigger(this, *event);
+    scriptedEvents[SE_SERVERCOMMAND].Trigger(event);
 }
 
 qboolean G_ProcessClientCommand(gentity_t *ent)
@@ -245,7 +320,7 @@ qboolean G_ProcessClientCommand(gentity_t *ent)
         }
     }
 
-    return qfalse;
+    return G_RunRegisteredScriptCommand(ent->entity, cmd);
 }
 
 /*
@@ -324,9 +399,8 @@ void G_Say(gentity_t *ent, qboolean team, qboolean arg0)
         return;
     }
 
-    if (!ent->entity) {
-        // just in case we're not joined yet.
-        team = false;
+    if (!ent || !ent->entity) {
+        return;
     }
 
     if (!DM_FLAG(DF_MODELTEAMS | DF_SKINTEAMS)) {
@@ -335,6 +409,9 @@ void G_Say(gentity_t *ent, qboolean team, qboolean arg0)
 
     const char *command = arg0 ? gi.Argv(0) : nullptr;
     const char *args = gi.Args();
+    if (!G_AllowChat(*static_cast<Player *>(ent->entity), args)) {
+        return;
+    }
     G_FormatChatText(text, sizeof(text), ent->client->pers.netname,
                      args, command, team, arg0);
 

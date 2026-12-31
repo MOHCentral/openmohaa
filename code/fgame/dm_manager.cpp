@@ -406,7 +406,6 @@ PlayerStart *DM_Team::GetRandomSpawnpointWithMetric(
     spawnsort_t  points[1024];
     PlayerStart *spot     = NULL;
     int          numSpots = 0;
-    int          iPoint   = 0;
 
     for (int i = 1; i <= m_spawnpoints.NumObjects(); i++) {
         spot = m_spawnpoints.ObjectAt(i);
@@ -430,14 +429,20 @@ PlayerStart *DM_Team::GetRandomSpawnpointWithMetric(
         return spot;
     }
 
-    //
-    // No spawnpoints are available.
-    // Search for free locations next to spawnpoints
-    //
+    // Reuse the last spawn if it is the only free one. The first pass merely
+    // avoids it when there is another choice.
+    for (int i = 1; i <= m_spawnpoints.NumObjects(); i++) {
+        spot = m_spawnpoints.ObjectAt(i);
+        if (spot == player->GetLastSpawnpoint() && !spot->m_bForbidSpawns && !SpotWouldTelefrag(spot->origin)) {
+            return spot;
+        }
+    }
+
+    // No original spawnpoint is free. Search for free locations nearby.
 
     numSpots = 0;
 
-    for (int i = 1; i <= m_spawnpoints.NumObjects(); i++) {
+    for (int i = 1; i <= m_spawnpoints.NumObjects() && numSpots < ARRAY_LEN(points); i++) {
         spot = m_spawnpoints.ObjectAt(i);
         if (spot->m_bForbidSpawns) {
             continue;
@@ -492,22 +497,19 @@ PlayerStart *DM_Team::GetRandomSpawnpointWithMetric(
         return spot;
     }
 
+    // Every free location has been exhausted. Preserve the game's last-resort
+    // telefrag behavior, but never use a disabled or another team's point.
     numSpots = 0;
-
     for (int i = 1; i <= m_spawnpoints.NumObjects(); i++) {
         spot = m_spawnpoints.ObjectAt(i);
-        if (!spot->m_bForbidSpawns || player->GetLastSpawnpoint() != spot) {
+        if (spot->m_bForbidSpawns) {
             continue;
         }
 
-        if (!SpotWouldTelefrag(spot->origin)) {
-            points[numSpots].spawnpoint = spot;
-            points[numSpots].fMetric    = MetricFunction(spot->origin, this, player);
-            numSpots++;
-
-            if (numSpots >= (sizeof(points) / sizeof(points[0]))) {
-                break;
-            }
+        points[numSpots].spawnpoint = spot;
+        points[numSpots].fMetric    = MetricFunction(spot->origin, this, player);
+        if (++numSpots >= ARRAY_LEN(points)) {
+            break;
         }
     }
 
@@ -1060,10 +1062,64 @@ void DM_Manager::PrintAllClients(str s)
     }
 }
 
+void DM_Manager::RefreshSpawnpoints(void)
+{
+    auto& neutral = m_team_freeforall.m_spawnpoints;
+    auto& allies  = m_team_allies.m_spawnpoints;
+    auto& axis    = m_team_axis.m_spawnpoints;
+
+    m_team_spectator.m_spawnpoints.ClearObjectList();
+    neutral.ClearObjectList();
+    allies.ClearObjectList();
+    axis.ClearObjectList();
+
+    // Map scripts can create or remove starts after InitGame. Reuse the team
+    // lists, but rebuild their contents from the live entities before spawning.
+    for (int i = 1; i <= level.m_SimpleArchivedEntities.NumObjects(); i++) {
+        SimpleArchivedEntity *const ent       = level.m_SimpleArchivedEntities.ObjectAt(i);
+        const char *const           classname = ent->getClassID();
+
+        if (!Q_stricmp(classname, "info_player_deathmatch")) {
+            PlayerStart *const spawnpoint = static_cast<PlayerStart *>(ent);
+            neutral.AddObject(spawnpoint);
+            m_team_spectator.m_spawnpoints.AddObject(spawnpoint);
+        } else if (!Q_stricmp(classname, "info_player_allied")) {
+            allies.AddObject(static_cast<PlayerStart *>(ent));
+        } else if (!Q_stricmp(classname, "info_player_axis")) {
+            axis.AddObject(static_cast<PlayerStart *>(ent));
+        }
+    }
+
+    if (g_gametype->integer == GT_FFA) {
+        // Objective-only maps may have no neutral starts.
+        if (!neutral.NumObjects()) {
+            for (int i = 1; i <= allies.NumObjects(); i++) {
+                neutral.AddObject(allies.ObjectAt(i));
+            }
+            for (int i = 1; i <= axis.NumObjects(); i++) {
+                neutral.AddObject(axis.ObjectAt(i));
+            }
+        }
+        allies.ClearObjectList();
+        axis.ClearObjectList();
+    }
+
+    // Only fall back to neutral starts for a side without dedicated starts.
+    // A script disabling a team's starts must still be respected.
+    const bool useNeutralAllies = !allies.NumObjects();
+    const bool useNeutralAxis   = !axis.NumObjects();
+    for (int i = 1; i <= neutral.NumObjects(); i++) {
+        if (useNeutralAllies) {
+            allies.AddObject(neutral.ObjectAt(i));
+        }
+        if (useNeutralAxis) {
+            axis.AddObject(neutral.ObjectAt(i));
+        }
+    }
+}
+
 void DM_Manager::InitGame(void)
 {
-    int i;
-
     if (fraglimit) {
         if (fraglimit->integer < 0) {
             gi.cvar_set("fraglimit", "0");
@@ -1085,34 +1141,7 @@ void DM_Manager::InitGame(void)
         timelimit = gi.Cvar_Get("timelimit", "0", CVAR_SERVERINFO);
     }
 
-    for (i = 1; i <= level.m_SimpleArchivedEntities.NumObjects(); i++) {
-        SimpleArchivedEntity *const ent       = level.m_SimpleArchivedEntities.ObjectAt(i);
-        const char *const           classname = ent->getClassID();
-
-        if (!Q_stricmp(classname, "info_player_deathmatch")) {
-            PlayerStart *const spawnpoint = static_cast<PlayerStart *>(ent);
-            m_team_spectator.m_spawnpoints.AddObject(spawnpoint);
-            m_team_freeforall.m_spawnpoints.AddObject(spawnpoint);
-
-            if (g_gametype->integer == GT_FFA) {
-                m_team_allies.m_spawnpoints.AddObject(spawnpoint);
-                m_team_axis.m_spawnpoints.AddObject(spawnpoint);
-            }
-        } else if (!Q_stricmp(classname, "info_player_allied")) {
-            if (g_gametype->integer >= GT_TEAM) {
-                PlayerStart *const spawnpoint = static_cast<PlayerStart *>(ent);
-                m_team_allies.m_spawnpoints.AddObject(spawnpoint);
-            }
-        } else if (!Q_stricmp(classname, "info_player_axis")) {
-            if (g_gametype->integer >= GT_TEAM) {
-                PlayerStart *const spawnpoint = static_cast<PlayerStart *>(ent);
-                m_team_axis.m_spawnpoints.AddObject(spawnpoint);
-            }
-        } else if (!Q_stricmp(classname, "info_player_intermission")) {
-            PlayerStart *const spawnpoint = static_cast<PlayerStart *>(ent);
-            m_team_freeforall.m_spawnpoints.AddObject(spawnpoint);
-        }
-    }
+    RefreshSpawnpoints();
 
     if (g_gametype->integer > GT_SINGLE_PLAYER) {
         if (g_gametype->integer < GT_MAX_GAME_TYPE) {

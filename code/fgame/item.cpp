@@ -199,6 +199,17 @@ Event EV_Item_SetAmount
     "Sets the amount of the item.",
     EV_NORMAL
 );
+// Added in 2.0
+Event EV_Item_GetAmount
+(
+    "amount",
+    EV_EXPANSIONONLY,
+    NULL,
+    NULL,
+    "Returns the current amount of the item.",
+    EV_GETTER,
+    Event::RegistrationOrder::Append
+);
 Event EV_Item_SetMaxAmount
 (
     "maxamount",
@@ -318,6 +329,7 @@ CLASS_DECLARATION(Trigger, Item, NULL) {
     {&EV_Item_DropToFloor,     &Item::DropToFloor          },
     {&EV_Item_Respawn,         &Item::Respawn              },
     {&EV_Item_SetAmount,       &Item::SetAmountEvent       },
+    {&EV_Item_GetAmount,       &Item::GetAmountEvent       },
     {&EV_Item_SetMaxAmount,    &Item::SetMaxAmount         },
     {&EV_Item_SetItemName,     &Item::SetItemName          },
     {&EV_Item_Pickup,          &Item::Pickup               },
@@ -709,6 +721,11 @@ float Item::RespawnTime(void)
 int Item::getAmount(void)
 {
     return amount;
+}
+
+void Item::GetAmountEvent(Event *ev)
+{
+    ev->AddInteger(getAmount());
 }
 
 int Item::MaxAmount(void)

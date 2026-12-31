@@ -1,0 +1,104 @@
+/*
+===========================================================================
+Copyright (C) 2026 the OpenMoHAA team
+
+This file is part of OpenMoHAA source code.
+
+OpenMoHAA source code is free software; you can redistribute it
+and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation; either version 2 of the License,
+or (at your option) any later version.
+
+OpenMoHAA source code is distributed in the hope that it will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with OpenMoHAA source code; if not, write to the Free Software
+Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+===========================================================================
+*/
+
+// Offline dedicated smoke test. Use a disposable AA game directory with sv_maxclients 4,
+// sv_maxbots 1, sv_numbots 1, g_gametype 2 and net_enabled 0. Put this script at both
+// maps/dm/mohdm1.scr and maps/dm/mohdm2.scr and supply fixture.txt containing just abc.
+// Run map dm/mohdm1, then map dm/mohdm2 after the expected invalid unregisterev error.
+// Both APIs should log the same player, key IDs 17 and 0, GetPos [one two], status [],
+// and one axis transition. Only the modern handler should receive 23.
+// The second map should print reset 00 and cleared 111 without any callback lines.
+
+main:
+    if ((getcvar "mapname") == "dm/mohdm2")
+    {
+        thread verify_cleanup
+        end
+    }
+
+    local.file = md5file "fixture.txt"
+    local.text = md5string "abc"
+    conprintf ("RB hash " + local.file + " " + local.text + "\n")
+    level waittill spawn
+    while ($player.size < 1)
+        wait 0.1
+    wait 1
+    local.p = $player[1]
+    local.p setteam allies
+    local.k = registerev "keypress" legacykey
+    local.s = registerev "servercommand" legacyscmd
+    local.t = registerev "changeteam" legacyteam
+    event_subscribe "player_keypress" modernkey
+    event_subscribe "player_servercommand" modernscmd
+    event_subscribe "player_changeTeam" modernteam
+    conprintf ("RB registered " + local.k + local.s + local.t + "\n")
+    local.p stufftext "keyp 17"
+    local.p stufftext "keyp 32x"
+    local.p stufftext "scmd GetPos one two"
+    local.p stufftext "scmd status"
+    local.p stufftext "scmd"
+    local.p setteam axis
+    local.p setteam axis
+    local.k = unregisterev "keypress"
+    local.k2 = unregisterev "keypress"
+    conprintf ("RB removed " + local.k + local.k2 + "\n")
+    local.p stufftext "keyp 23"
+    local.k = registerev "keypress" legacykey
+    conprintf "RB done\n"
+    local.invalid = unregisterev "unknown"
+end
+
+legacykey local.p local.id:
+    conprintf ("RB legacykey " + local.p.entnum + " " + local.id + "\n")
+end
+modernkey local.p local.id:
+    conprintf ("RB modernkey " + local.p.entnum + " " + local.id + "\n")
+end
+legacyscmd local.p local.cmd local.args:
+    conprintf ("RB legacyscmd " + local.p.entnum + " " + local.cmd + " [" + local.args + "]\n")
+end
+modernscmd local.p local.cmd local.args:
+    conprintf ("RB modernscmd " + local.p.entnum + " " + local.cmd + " [" + local.args + "]\n")
+end
+legacyteam local.p local.team:
+    conprintf ("RB legacyteam " + local.p.entnum + " " + local.team + "\n")
+end
+modernteam local.p local.team:
+    conprintf ("RB modernteam " + local.p.entnum + " " + local.team + "\n")
+end
+
+verify_cleanup:
+    conprintf ("RB reset " + (getcvar "sv_keypressevents") + (getcvar "sv_servercmdevents") + "\n")
+    level waittill spawn
+    while ($player.size < 1)
+        wait 0.1
+    wait 1
+    local.p = $player[1]
+    local.p stufftext "keyp 88"
+    local.p stufftext "scmd ping"
+    local.p setteam axis
+    local.p setteam allies
+    local.k = unregisterev "keypress"
+    local.s = unregisterev "servercommand"
+    local.t = unregisterev "changeteam"
+    conprintf ("RB cleared " + local.k + local.s + local.t + "\n")
+end

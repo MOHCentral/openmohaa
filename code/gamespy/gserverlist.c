@@ -23,7 +23,7 @@ Fax(714)549-0757
 /**
  * The following modifications were made:
  *
- * 1) Non-blocking server list sockets. List requests are asynchronous and won't block the game. The only blocking request could be due to DNS resolution.
+ * 1) Non-blocking server list sockets and asynchronous DNS for async updates.
  * 2) Server list sockets will timeout after 10 seconds of no reply.
  * 3) Parallel server list requests.
  *  3.1) A pool of sockets is initially created
@@ -54,6 +54,7 @@ Fax(714)549-0757
 #include "common/gsPlatformSocket.h"
 #include "gutil.h"
 #include "sv_gqueryreporting.h"
+#include "gserverlist_resolver.h"
 #ifndef UNDER_CE
 #include <assert.h>
 #else
@@ -98,7 +99,7 @@ typedef struct
 } UpdateInfo;
 
 typedef enum { pi_fieldcount, pi_fields, pi_servers } GParseInfoState;
-typedef enum { ls_none, ls_connecting, ls_connected } GListSocketState;
+typedef enum { ls_none, ls_resolving, ls_connecting, ls_connected } GListSocketState;
 
 typedef struct GServerListSocketImplementation
 {
@@ -107,6 +108,8 @@ typedef struct GServerListSocketImplementation
     char data[2048];
     int oldlen;
     gsi_time lastreplytime;
+    int port;
+    GServerListResolverHandle resolver;
     crypt_key cryptkey;
 } *GServerListSocket;
 
@@ -120,6 +123,7 @@ struct GServerListImplementation
     char enginename[32];
     char filter[256];
     int maxupdates;
+    int updatesinitialized;
     int nextupdate;
     int abortupdate;
     ListCallBackFn CallBackFn;
@@ -161,8 +165,19 @@ static int KeyValCompareKeyA(const void *entry1, const void *entry2);
 static int KeyValHashKeyA(const void *elem, int numbuckets);
 static gbool ServerListHasFinishedFetchingList(GServerList serverlist);
 static GError ServerListCheckSocketError(GServerList serverlist, GServerListSocket slsocket);
-static GError ServerListStartQuery(GServerList serverlist, GServerListSocket slsocket, gbool async);
+static GError ServerListStartQuery(GServerList serverlist, GServerListSocket slsocket);
 GError ServerListThinkSocket(GServerList serverlist, GServerListSocket slsocket);
+static GError FreeUpdateList(GServerList serverlist);
+
+static void ServerListCloseSocket(GServerListSocket slsocket)
+{
+    ServerListResolverCancel(&slsocket->resolver);
+    if (slsocket->s != INVALID_SOCKET)
+        closesocket(slsocket->s);
+    slsocket->s = INVALID_SOCKET;
+    slsocket->socketstate = ls_none;
+    slsocket->oldlen = 0;
+}
 
 /* ServerListNew
 ----------------
@@ -177,8 +192,11 @@ GServerList	ServerListNew(const char *gamename, const char *enginename, const ch
     list->servers = ArrayNew(sizeof(GServer), SERVER_GROWBY, ServerFree);
     list->keylist = TableNew2(sizeof(char *),LIST_NUMKEYBUCKETS,LIST_NUMKEYCHAINS,GStringHash, GCaseInsensitiveCompare, GStringFree);
     list->maxupdates = maxconcupdates;
+    list->updatesinitialized = 0;
     list->updatelist = gsimalloc(maxconcupdates * sizeof(UpdateInfo));
     memset(list->updatelist, 0, maxconcupdates * sizeof(UpdateInfo));
+    for (int i = 0; i < maxconcupdates; ++i)
+        list->updatelist[i].s = INVALID_SOCKET;
     assert(list->updatelist != NULL);
     strcpy(list->gamename, gamename);
     strcpy(list->seckey, seckey);
@@ -192,6 +210,7 @@ GServerList	ServerListNew(const char *gamename, const char *enginename, const ch
     // Added in OPM
     list->encryptdata = 1;
     list->async = 0;
+    list->abortupdate = 0;
 
     list->numslsockets = maxconcupdates / 4;
     if (list->numslsockets < 1) {
@@ -202,6 +221,8 @@ GServerList	ServerListNew(const char *gamename, const char *enginename, const ch
     }
     list->slsockets = (GServerListSocket)gsimalloc(sizeof(struct GServerListSocketImplementation) * list->numslsockets);
     memset(list->slsockets, 0, sizeof(struct GServerListSocketImplementation) * list->numslsockets);
+    for (int i = 0; i < list->numslsockets; ++i)
+        list->slsockets[i].s = INVALID_SOCKET;
     list->startslindex = 0;
     list->lastsltime = current_time();
 
@@ -214,6 +235,12 @@ GServerList	ServerListNew(const char *gamename, const char *enginename, const ch
 Free a GServerList and all internal sturctures and servers */
 void ServerListFree(GServerList serverlist)
 {
+    int i;
+    if (!serverlist)
+        return;
+    for (i = 0; i < serverlist->numslsockets; ++i)
+        ServerListCloseSocket(&serverlist->slsockets[i]);
+    FreeUpdateList(serverlist);
     ArrayFree(serverlist->servers);
     TableFree(serverlist->keylist);
     gsifree(serverlist->updatelist);
@@ -228,6 +255,9 @@ static GError InitUpdateList(GServerList serverlist)
 {
     int i;
 
+    if (serverlist->updatesinitialized)
+        return 0;
+
     for (i = 0 ; i < serverlist->maxupdates ; i++)
     {
         serverlist->updatelist[i].s = socket(AF_INET, SOCK_DGRAM,IPPROTO_UDP);
@@ -236,11 +266,13 @@ static GError InitUpdateList(GServerList serverlist)
             if (i == 0)
                 return GE_NOSOCKET;
             serverlist->maxupdates = i;
+            serverlist->updatesinitialized = 1;
             return 0;
         }
         serverlist->updatelist[i].currentserver = NULL;
         serverlist->updatelist[i].starttime = 0;
     }
+    serverlist->updatesinitialized = 1;
     return 0;
 
 
@@ -250,72 +282,85 @@ static GError InitUpdateList(GServerList serverlist)
 static GError FreeUpdateList(GServerList serverlist) 
 {
     int i;
+    if (!serverlist->updatesinitialized)
+        return 0;
     for (i = 0 ; i < serverlist->maxupdates ; i++)
     {
-        closesocket(serverlist->updatelist[i].s);
+        if (serverlist->updatelist[i].s != INVALID_SOCKET)
+            closesocket(serverlist->updatelist[i].s);
+        serverlist->updatelist[i].s = INVALID_SOCKET;
+        serverlist->updatelist[i].currentserver = NULL;
     }
+    serverlist->updatesinitialized = 0;
     return 0;
 
 
 }
 
-//create and connect a server list socket
-static GError CreateServerListSocket(GServerList serverlist, GServerListSocket slsocket, gbool async)
+static GError ConnectServerListSocket(GServerListSocket slsocket, unsigned int address)
 {
-    struct   sockaddr_in saddr;
-    struct hostent *hent;
+    struct sockaddr_in saddr;
     int lasterr;
-    int port;
-    const char *host;
 
-    if (serverlist->startslindex >= ServerListGetNumMasters()) {
-        return GE_NODNS;
-    }
-
-    if (slsocket->socketstate != ls_none) {
-        closesocket(slsocket->s);
-        slsocket->s = INVALID_SOCKET;
-    }
-
-    port = ServerListGetMsPort(serverlist->startslindex);
-    host = ServerListGetHost(serverlist->startslindex);
-
+    memset(&saddr, 0, sizeof(saddr));
     saddr.sin_family = AF_INET;
-    saddr.sin_port = htons(port);
-    saddr.sin_addr.s_addr = inet_addr(host);
-    if (saddr.sin_addr.s_addr == INADDR_NONE)
-    {
-        hent = gethostbyname(host);
-        if (!hent)
-            return GE_NODNS; 
-        saddr.sin_addr.s_addr = *(u_long *)hent->h_addr_list[0];
-    }
-    slsocket->s = socket ( AF_INET, SOCK_STREAM, IPPROTO_TCP );
+    saddr.sin_port = htons(slsocket->port);
+    saddr.sin_addr.s_addr = address;
+    slsocket->s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (slsocket->s == INVALID_SOCKET)
         return GE_NOSOCKET;
 
-    if (async) {
-        SetSockBlocking(slsocket->s, 0);
+    if (!SetSockBlocking(slsocket->s, 0)) {
+        ServerListCloseSocket(slsocket);
+        return GE_NOSOCKET;
     }
 
-    if (connect ( slsocket->s, (struct sockaddr *) &saddr, sizeof saddr ) != 0
-        && (lasterr = GOAGetLastError(slsocket->slsocket), lasterr != WSAEWOULDBLOCK && lasterr != WSAEINPROGRESS))
-    {
-        closesocket(slsocket->s);
-        slsocket->s = INVALID_SOCKET;
+    if (connect(slsocket->s, (struct sockaddr *)&saddr, sizeof(saddr)) != 0
+        && (lasterr = GOAGetLastError(slsocket->s),
+            lasterr != WSAEWOULDBLOCK && lasterr != WSAEINPROGRESS && lasterr != WSAEALREADY)) {
+        ServerListCloseSocket(slsocket);
         return GE_NOCONNECT;
     }
 
     slsocket->socketstate = ls_connecting;
     slsocket->oldlen = 0;
-    slsocket->cryptkey.index = -1; //mark as uninitialized
+    slsocket->cryptkey.index = -1;
     slsocket->lastreplytime = current_time();
-    serverlist->startslindex++;
-
-    //else we are connected
     return 0;
+}
 
+// Claim one master per attempt. A failed lookup or connection must not keep
+// retrying the same entry in every GUI frame.
+static GError CreateServerListSocket(GServerList serverlist, GServerListSocket slsocket, gbool async)
+{
+    const char *host;
+    unsigned int address;
+    struct hostent *hent;
 
+    if (serverlist->startslindex >= ServerListGetNumMasters())
+        return GE_NODNS;
+
+    ServerListCloseSocket(slsocket);
+    slsocket->port = ServerListGetMsPort(serverlist->startslindex);
+    host = ServerListGetHost(serverlist->startslindex++);
+    if (!host || !*host)
+        return GE_NODNS;
+
+    address = inet_addr(host);
+    if (address == INADDR_NONE) {
+        if (async) {
+            if (ServerListResolverStart(host, &slsocket->resolver) != 0)
+                return GE_NODNS;
+            slsocket->socketstate = ls_resolving;
+            slsocket->lastreplytime = current_time();
+            return 0;
+        }
+        hent = gethostbyname(host);
+        if (!hent || !hent->h_addr_list[0])
+            return GE_NODNS;
+        address = *(unsigned int *)hent->h_addr_list[0];
+    }
+    return ConnectServerListSocket(slsocket, address);
 }
 
 //create and connect a server list sockets
@@ -324,6 +369,8 @@ static GError CreateServerListForAvailableSockets(GServerList serverlist, gbool 
     int i;
 
     for(i = 0; i < serverlist->numslsockets; i++) {
+        if (serverlist->startslindex >= ServerListGetNumMasters())
+            break;
         if (serverlist->slsockets[i].socketstate == ls_none) {
             CreateServerListSocket(serverlist, &serverlist->slsockets[i], async);
         }
@@ -339,11 +386,14 @@ static GError CreateServerListLANSocket(GServerList serverlist)
     int optval = 1;
     GServerListSocket slsocket = &serverlist->slsockets[0];
 
+    ServerListCloseSocket(slsocket);
     slsocket->s = socket ( AF_INET, SOCK_DGRAM, IPPROTO_UDP );
     if (slsocket->s == INVALID_SOCKET)
         return GE_NOSOCKET;
-    if (setsockopt(slsocket->s, SOL_SOCKET, SO_BROADCAST, (char *)&optval, sizeof(optval)) != 0)
+    if (setsockopt(slsocket->s, SOL_SOCKET, SO_BROADCAST, (char *)&optval, sizeof(optval)) != 0) {
+        ServerListCloseSocket(slsocket);
         return GE_NOSOCKET;
+    }
 
     //else we are ready to broadcast
     return 0;
@@ -364,21 +414,30 @@ static void ServerListModeChange(GServerList serverlist, GServerListState newsta
 #define SECURE "\\secure\\"
 static GError SendListRequest(GServerList serverlist, GServerListSocket slsocket, char *filter)
 {
-    char data[256], *ptr, result[64];
+    char data[512], *ptr, result[64];
     int len;
     int i;
     char *modifier;
     
-    len = recv(slsocket->s, data, sizeof(data) - 1, 0);
+    len = recv(slsocket->s, slsocket->data + slsocket->oldlen,
+               sizeof(slsocket->data) - slsocket->oldlen - 1, 0);
     if (gsiSocketIsError(len)) {
+        int error = GOAGetLastError(slsocket->s);
+        return (error == WSAEWOULDBLOCK || error == WSAEINPROGRESS
+                || error == WSAEALREADY || error == WSAENOTCONN) ? GE_BUSY : GE_NOCONNECT;
+    }
+    if (len == 0 || slsocket->oldlen + len >= (int)sizeof(slsocket->data) - 1) {
         return GE_NOCONNECT;
     }
-    data[len] = '\0'; //null terminate it
+    slsocket->oldlen += len;
+    slsocket->data[slsocket->oldlen] = '\0';
     
-    ptr = strstr ( data, SECURE );
+    ptr = strstr(slsocket->data, SECURE);
     if (!ptr)
-        return GE_DATAERROR;
+        return GE_BUSY;
     ptr = ptr + strlen(SECURE);
+    if (slsocket->data + slsocket->oldlen - ptr < 6)
+        return GE_BUSY;
     cengine_gs_encrypt   ( (uchar *) serverlist->seckey, 6, (uchar *)ptr, 6 );
     if (serverlist->encryptdata) {
         // Added in 2.0
@@ -392,16 +451,16 @@ static GError SendListRequest(GServerList serverlist, GServerListSocket slsocket
         // Added in 2.0
         //  Encrypt data
         //validate to the master
-        sprintf(data, "\\gamename\\%s\\gamever\\%s\\location\\0\\validate\\%s\\enctype\\2\\final\\\\queryid\\1.1\\",
+        snprintf(data, sizeof(data), "\\gamename\\%s\\gamever\\%s\\location\\0\\validate\\%s\\enctype\\2\\final\\\\queryid\\1.1\\",
                 serverlist->enginename, "2", result); //validate us		
     } else {
         //validate to the master
-        sprintf(data, "\\gamename\\%s\\gamever\\%s\\location\\0\\validate\\%s\\final\\\\queryid\\1.1\\",
+        snprintf(data, sizeof(data), "\\gamename\\%s\\gamever\\%s\\location\\0\\validate\\%s\\final\\\\queryid\\1.1\\",
                 serverlist->enginename, ENGINE_VERSION, result); //validate us	
     }
     
     len = send ( slsocket->s, data, strlen(data), 0 );
-    if (gsiSocketIsError(len) || len == 0)
+    if (gsiSocketIsError(len) || len != (int)strlen(data))
         return GE_NOCONNECT;
 
     if (serverlist->querytype == qt_grouprooms)
@@ -418,16 +477,17 @@ static GError SendListRequest(GServerList serverlist, GServerListSocket slsocket
         modifier = "cmp";
     //send the list request
     if (filter)
-        sprintf(data, "\\list\\%s\\gamename\\%s\\where\\%s\\final\\", modifier, serverlist->gamename, filter);
+        snprintf(data, sizeof(data), "\\list\\%s\\gamename\\%s\\where\\%s\\final\\", modifier, serverlist->gamename, filter);
     else
-        sprintf(data, "\\list\\%s\\gamename\\%s\\final\\", modifier, serverlist->gamename);
+        snprintf(data, sizeof(data), "\\list\\%s\\gamename\\%s\\final\\", modifier, serverlist->gamename);
     len = send ( slsocket->s, data, strlen(data), 0 );
-    if (gsiSocketIsError(len) || len == 0)
+    if (gsiSocketIsError(len) || len != (int)strlen(data))
         return GE_NOCONNECT;
 
     if (serverlist->state == sl_idle) {
         ServerListModeChange(serverlist, sl_listxfer);
     }
+    slsocket->oldlen = 0;
     return 0;
 }
 
@@ -477,15 +537,13 @@ GError ServerListUpdate(GServerList serverlist, gbool async)
 Start updating a GServerList. */
 GError ServerListUpdate2(GServerList serverlist, gbool async, char *filter, GQueryType querytype)
 {
-    GError error;
-    int i;
-
     if (serverlist->state != sl_idle)
         return GE_BUSY;
 
+    serverlist->startslindex = 0;
+    serverlist->lastsltime = current_time();
     serverlist->querytype = querytype;
-    error = CreateServerListForAvailableSockets(serverlist, async);
-    //if (error) return error;
+    CreateServerListForAvailableSockets(serverlist, async);
 
     serverlist->nextupdate = 0;
     serverlist->abortupdate = 0;
@@ -494,22 +552,19 @@ GError ServerListUpdate2(GServerList serverlist, gbool async, char *filter, GQue
     // Added in 2.0
     //serverlist->cryptkey.index = -1;
     if (filter) {
-        strncpy(serverlist->filter, filter, sizeof(serverlist->filter));
+        strncpy(serverlist->filter, filter, sizeof(serverlist->filter) - 1);
+        serverlist->filter[sizeof(serverlist->filter) - 1] = 0;
     } else {
         serverlist->filter[0] = 0;
     }
 
     serverlist->async = async;
 
-    if (async) {
-        // As it's asynchronous, set the state to transfering
-        ServerListModeChange(serverlist, sl_listxfer);
-        return 0;
-    }
-
-    for(i = 0; i < serverlist->numslsockets; i++) {
-        ServerListStartQuery(serverlist, &serverlist->slsockets[i], async);
-    }
+    // Both entry points must keep pumping partial challenges and retries.
+    // Synchronous mode still resolves names on the caller's thread.
+    ServerListModeChange(serverlist, sl_listxfer);
+    if (!async)
+        DoSyncLoop(serverlist);
 
     return 0;
 }
@@ -526,10 +581,15 @@ GError ServerListLANUpdate(GServerList serverlist, gbool async, int startsearchp
     if (serverlist->state != sl_idle)
         return GE_BUSY;
 
+    serverlist->startslindex = ServerListGetNumMasters();
+    serverlist->async = async;
     error = InitUpdateList(serverlist);
     if (error) return error;
     error = CreateServerListLANSocket(serverlist);
-    if (error) return error;
+    if (error) {
+        FreeUpdateList(serverlist);
+        return error;
+    }
     error = SendBroadcastRequest(serverlist, startsearchport, endsearchport, searchdelta);
     if (error) return error;
     serverlist->nextupdate = 0;
@@ -655,7 +715,8 @@ GError ServerListAuxUpdate(GServerList serverlist, const char *ip, int port, gbo
         //prepare as if we're going to do a normal list fetch,
         //but skip the call to SendListRequest().
 
-        
+        serverlist->startslindex = ServerListGetNumMasters();
+        serverlist->async = async;
         error = InitUpdateList(serverlist);
         if (error) return error;
         if (currentindex != -1) //we need to "move" this server to the end of the list
@@ -720,7 +781,8 @@ static GError ServerListLANList(GServerList serverlist, GServerListSocket slsock
     int saddrlen = sizeof(saddr);
     int error;
 
-    while (1) //we break if the select fails
+    int packets = 0;
+    while (packets++ < 32) //bound the work done by one GUI frame
     {
         FD_ZERO(&set);
         FD_SET( slsocket->s, &set);
@@ -730,7 +792,7 @@ static GError ServerListLANList(GServerList serverlist, GServerListSocket slsock
         error = recvfrom(slsocket->s, indata, sizeof(indata) - 1, 0, (struct sockaddr *)&saddr, &saddrlen );
         if (gsiSocketIsError(error))
             continue; 
-        indata[sizeof(indata) - 1] = 0;
+        indata[error] = 0;
         //we got data, add the server to the list to update
         if (strstr(indata,"\\final\\") != NULL)
         {
@@ -740,8 +802,7 @@ static GError ServerListLANList(GServerList serverlist, GServerListSocket slsock
     }
     if (current_time() - serverlist->lanstarttime > LAN_SEARCH_TIME) //done waiting for replies
     {
-        closesocket(slsocket->s);
-        slsocket->s = INVALID_SOCKET;
+        ServerListCloseSocket(slsocket);
         ServerListModeChange(serverlist, sl_querying);
     }
     return 0;
@@ -859,10 +920,7 @@ static GError ServerListReadList(GServerList serverlist, GServerListSocket slsoc
     len = recv(slsocket->s, slsocket->data + slsocket->oldlen, sizeof(slsocket->data) - slsocket->oldlen - 1, 0);
     if (gsiSocketIsError(len) || len == 0)
     {
-        closesocket(slsocket->s);
-        slsocket->s = INVALID_SOCKET;
-        slsocket->socketstate = ls_none;
-        slsocket->oldlen = 0; //clear data so it can be used again
+        ServerListCloseSocket(slsocket);
         //ServerListHalt(serverlist);
         ServerListModeChange(serverlist, sl_querying);
         return GE_NOCONNECT;
@@ -909,10 +967,7 @@ static GError ServerListReadList(GServerList serverlist, GServerListSocket slsoc
         {
             if (strncmp(p,"\\final\\",7) == 0 || serverlist->abortupdate)
             {
-                closesocket(slsocket->s);
-                slsocket->s = INVALID_SOCKET;
-                slsocket->socketstate = ls_none;
-                slsocket->oldlen = 0; //clear data so it can be used again
+                ServerListCloseSocket(slsocket);
                 if (serverlist->querytype == qt_grouprooms || serverlist->querytype == qt_masterinfo)
                     ServerListModeChange(serverlist, sl_idle); //go idle if we are just getting a GR list
                 else
@@ -1002,6 +1057,8 @@ static GError ServerListQueryLoop(GServerList serverlist)
                                                     serverlist->instance,
                                                     server,
                                                     (void *)((serverlist->nextupdate * 100) / ArrayLength(serverlist->servers))); //percent done
+                            if (serverlist->state != sl_querying) // callback halted the batch
+                                return 0;
                             serverlist->updatelist[i].currentserver = NULL; //reuse the updatelist
                         } 
                     } else
@@ -1023,9 +1080,9 @@ static GError ServerListQueryLoop(GServerList serverlist)
         }
         
     if (serverlist->abortupdate || (serverlist->nextupdate >= ArrayLength(serverlist->servers) && scount == 0)) 
-    { //we are done!!
-        FreeUpdateList(serverlist);
+    {
         if (serverlist->abortupdate) {
+            FreeUpdateList(serverlist);
             ServerListModeChange(serverlist, sl_idle);
             return 0;
         }
@@ -1033,7 +1090,8 @@ static GError ServerListQueryLoop(GServerList serverlist)
         if (serverlist->startslindex < ServerListGetNumMasters() || !ServerListHasFinishedFetchingList(serverlist)) {
             ServerListModeChange(serverlist, sl_listxfer);
         } else {
-            // No more masters
+            // Keep the query sockets until every connected master has finished.
+            FreeUpdateList(serverlist);
             ServerListModeChange(serverlist, sl_idle);
         }
         return 0;
@@ -1071,6 +1129,19 @@ GError ServerListThink(GServerList serverlist)
 {
     int i;
 
+    if (!serverlist)
+        return GE_NOERROR;
+
+    /* A synchronous caller may request a halt from another thread.  Do its
+     * socket cleanup here, on the thread running the synchronous loop. */
+    if (serverlist->abortupdate && !serverlist->async && serverlist->state != sl_idle) {
+        for (i = 0; i < serverlist->numslsockets; ++i)
+            ServerListCloseSocket(&serverlist->slsockets[i]);
+        FreeUpdateList(serverlist);
+        ServerListModeChange(serverlist, sl_idle);
+        return GE_NOERROR;
+    }
+
     for(i = 0; i < serverlist->numslsockets; i++) {
         ServerListThinkSocket(serverlist, &serverlist->slsockets[i]);
     }
@@ -1078,11 +1149,19 @@ GError ServerListThink(GServerList serverlist)
     switch(serverlist->state)
     {
         case sl_idle:
+            break;
         case sl_listxfer:
             if (!serverlist->abortupdate && serverlist->startslindex < ServerListGetNumMasters()) {
                 CreateServerListForAvailableSockets(serverlist, serverlist->async);
-            } else if (serverlist->state == sl_listxfer && ServerListHasFinishedFetchingList(serverlist)) {
-                ServerListModeChange(serverlist, sl_idle);
+            } else if (ServerListHasFinishedFetchingList(serverlist)) {
+                // A timed-out master may already have supplied complete records.
+                if (!serverlist->abortupdate && serverlist->updatesinitialized
+                    && serverlist->nextupdate < ArrayLength(serverlist->servers)) {
+                    ServerListModeChange(serverlist, sl_querying);
+                } else {
+                    FreeUpdateList(serverlist);
+                    ServerListModeChange(serverlist, sl_idle);
+                }
             }
             break;
         case sl_querying: 
@@ -1100,8 +1179,17 @@ GError ServerListThink(GServerList serverlist)
 Halts the current update batch */
 GError ServerListHalt(GServerList serverlist)
 {
+    int i;
+    if (!serverlist)
+        return 0;
+    serverlist->abortupdate = 1;
+    if (!serverlist->async && serverlist->state != sl_idle)
+        return 0;
+    for (i = 0; i < serverlist->numslsockets; ++i)
+        ServerListCloseSocket(&serverlist->slsockets[i]);
+    FreeUpdateList(serverlist);
     if (serverlist->state != sl_idle)
-        serverlist->abortupdate = 1;
+        ServerListModeChange(serverlist, sl_idle);
 
     return 0;
 }
@@ -1256,15 +1344,18 @@ void ServerListSort(GServerList serverlist, gbool ascending, char *sortkey, GCom
 Verify if the server list socket has an error or has timed out, and abort. */
 static GError ServerListCheckSocketError(GServerList serverlist, GServerListSocket slsocket)
 {
-    int so_error;
+    int so_error = 0;
+#if defined(_UNIX)
+    socklen_t len = sizeof(so_error);
+#else
     int len = sizeof(so_error);
-    getsockopt(slsocket->s, SOL_SOCKET, SO_ERROR, (void*)&so_error, &len);
+#endif
+    if (getsockopt(slsocket->s, SOL_SOCKET, SO_ERROR, (void*)&so_error, &len) != 0)
+        so_error = 1;
 
     // Abort if the socket has an error or if it connect/recv has timed out
-    if (so_error || current_time() >= slsocket->lastreplytime + INTERNET_SEARCH_TIME) {
-        closesocket(slsocket->s);
-        slsocket->s = INVALID_SOCKET;
-        slsocket->socketstate = ls_none;
+    if (so_error || current_time() - slsocket->lastreplytime >= INTERNET_SEARCH_TIME) {
+        ServerListCloseSocket(slsocket);
         return GE_NOCONNECT;
     }
 
@@ -1274,7 +1365,7 @@ static GError ServerListCheckSocketError(GServerList serverlist, GServerListSock
 /* ServerListStartQuery
 -------------------------
 Start querying a GServerList. */
-static GError ServerListStartQuery(GServerList serverlist, GServerListSocket slsocket, gbool async)
+static GError ServerListStartQuery(GServerList serverlist, GServerListSocket slsocket)
 {
     GError error;
     int i;
@@ -1285,32 +1376,28 @@ static GError ServerListStartQuery(GServerList serverlist, GServerListSocket sls
 
     if (serverlist->abortupdate) {
         for(i = 0; i < serverlist->numslsockets; i++) {
-            closesocket(serverlist->slsockets[i].s);
-            serverlist->slsockets[i].s = INVALID_SOCKET;
+            ServerListCloseSocket(&serverlist->slsockets[i]);
         }
+        FreeUpdateList(serverlist);
         ServerListModeChange(serverlist, sl_idle);
         return GE_NOCONNECT;
     }
 
-    if (async) {
-        // Check for pending data
-        char buf;
-        if (recv(slsocket->s, &buf, 1, MSG_PEEK) == -1) {
-            return GE_BUSY;
-        }
-    }
-
-    slsocket->socketstate = ls_connected;
-
     error = SendListRequest(serverlist, slsocket, serverlist->filter);
-    if (error) return error;
+    if (error == GE_BUSY)
+        return error;
+    if (error) {
+        ServerListCloseSocket(slsocket);
+        return error;
+    }
+    slsocket->socketstate = ls_connected;
     if (serverlist->querytype != qt_grouprooms && serverlist->querytype != qt_masterinfo) {
         error = InitUpdateList(serverlist);
-        if (error) return error;
+        if (error) {
+            ServerListCloseSocket(slsocket);
+            return error;
+        }
     }
-
-    if (!async)
-        DoSyncLoop(serverlist);
 
     return 0;
 }
@@ -1323,7 +1410,7 @@ static gbool ServerListHasFinishedFetchingList(GServerList serverlist)
     int i;
 
     for(i = 0; i < serverlist->numslsockets; i++) {
-        if (serverlist->slsockets[i].s != INVALID_SOCKET) {
+        if (serverlist->slsockets[i].socketstate != ls_none) {
             return 0;
         }
     }
@@ -1339,9 +1426,29 @@ GError ServerListThinkSocket(GServerList serverlist, GServerListSocket slsocket)
 {
     GError socketerror;
 
+    if (slsocket->socketstate == ls_resolving) {
+        unsigned int address;
+        int result;
+        if (current_time() - slsocket->lastreplytime >= INTERNET_SEARCH_TIME) {
+            ServerListCloseSocket(slsocket);
+            return GE_NODNS;
+        }
+        result = ServerListResolverPoll(&slsocket->resolver, &address);
+        if (result == 0)
+            return GE_BUSY;
+        if (result < 0) {
+            ServerListCloseSocket(slsocket);
+            return GE_NODNS;
+        }
+        return ConnectServerListSocket(slsocket, address);
+    }
+
     if (slsocket->s == INVALID_SOCKET) {
         return GE_NOSOCKET;
     }
+
+    if (serverlist->state == sl_lanlist)
+        return ServerListLANList(serverlist, slsocket);
 
     socketerror = ServerListCheckSocketError(serverlist, slsocket);
     if (socketerror) {
@@ -1351,7 +1458,7 @@ GError ServerListThinkSocket(GServerList serverlist, GServerListSocket slsocket)
     switch(slsocket->socketstate)
     {
         case ls_connecting:
-                ServerListStartQuery(serverlist, slsocket, 1);
+                ServerListStartQuery(serverlist, slsocket);
                 break;
         case ls_connected:
                 //read the data
@@ -1368,8 +1475,6 @@ GError ServerListThinkSocket(GServerList serverlist, GServerListSocket slsocket)
                  //read the data
                 //return ServerListReadList(serverlist, slsocket);
                 break;
-        case sl_lanlist:
-                return ServerListLANList(serverlist, slsocket);
         default:
                 break;
     }
