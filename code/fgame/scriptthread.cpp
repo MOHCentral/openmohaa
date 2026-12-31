@@ -37,6 +37,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "weaputils.h"
 #include "consoleevent.h"
 #include "console_command.h"
+#include "gamecmds.h"
 #include "player.h"
 #include "lightstyleclass.h"
 #include "debuglines.h"
@@ -1208,7 +1209,7 @@ Event EV_ScriptThread_RegisterCommand
     EV_DEFAULT,
     "ss",
     "name label",
-    "Registers a command.",
+    "Registers a map-scoped command and returns 1. Re-registering the name replaces its label.",
     EV_NORMAL
 );
 
@@ -4895,11 +4896,23 @@ void ScriptThread::SetTimer(Event *ev)
 
 void ScriptThread::EventRegisterCommand(Event *ev)
 {
+    str name = ev->GetString(1);
+    if (!G_IsScriptCommandNameAllowed(name.c_str())) {
+        ev->AddInteger(0);
+        throw ScriptException("Invalid or reserved command name '%s'", name.c_str());
+    }
+
     ScriptThreadLabel scriptLabel;
 
     scriptLabel.SetThread(ev->GetValue(2));
+    if (!scriptLabel.IsSet()) {
+        ev->AddInteger(0);
+        return;
+    }
 
-    m_scriptCmds.addKeyValue(ev->GetString(1)) = scriptLabel;
+    name.tolower();
+    m_scriptCmds.addKeyValue(name) = scriptLabel;
+    ev->AddInteger(1);
 }
 
 void ScriptThread::CreateHUD(Event *ev)
