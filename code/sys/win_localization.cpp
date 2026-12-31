@@ -390,13 +390,17 @@ const char *cLocalization::ConvertString(const char *var)
             }
 
             const char *pSuffix = pVar + o - entry->m_r3_rep;
-            // The formatter replaces spaces with newlines, including in the
-            // fixed text between the arguments.
-            pArg1 = std::search(pSrc, pSuffix, pAfter, pAfter + entry->m_r2_rep, [](char input, char ref) {
-                return input == ref || (input == '\n' && ref == ' ');
-            });
+            // A newline inside the first argument must not outrank a literal separator.
+            const char *separatorEnd = pAfter + entry->m_r2_rep;
+            pArg1 = std::search(pSrc, pSuffix, pAfter, separatorEnd);
             if (pArg1 == pSuffix && entry->m_r2_rep != 0) {
-                continue;
+                // The formatter may have wrapped the separator itself.
+                pArg1 = std::search(pSrc, pSuffix, pAfter, separatorEnd, [](char input, char ref) {
+                    return input == ref || (input == '\n' && ref == ' ');
+                });
+                if (pArg1 == pSuffix) {
+                    continue;
+                }
             }
 
             nAfter = pArg1 - pSrc;
