@@ -81,6 +81,8 @@ set(expected_markers
     "AMMO_AFTER_empty_pistol_1=0"
     "WEAPON_melee_fallback=models/weapons/colt45.tik"
     "WEAPON_rearm=models/weapons/m1_garand.tik"
+    "WEAPON_before_pickup=models/weapons/m2frag_grenade.tik"
+    "WEAPON_pickup=models/weapons/m1_garand.tik"
     "DONE")
 if(BOT_GRENADE_LEAD)
     set(expected_markers "DEFAULT=0" "LATERAL_PASS" "STATIONARY_PASS" "OCCLUSION_PASS" "DONE")

@@ -154,19 +154,6 @@ void BotController::UpdateBotStates(void)
             return;
         }
 
-        const bot_preferences::TeamPreference preference = G_GetBotTeamPreference(controlledEnt->edict);
-        if (g_gametype->integer >= GT_TEAM && preference != bot_preferences::PREFER_AUTO) {
-            const teamtype_t team = preference == bot_preferences::PREFER_ALLIES ? TEAM_ALLIES : TEAM_AXIS;
-            DM_Team *targetTeam = dmManager.GetTeam(team);
-            if (targetTeam->m_players.NumObjects() < targetTeam->m_maxplayers
-                && controlledEnt->CheckCanSwitchTeam(team)) {
-                Event *join = new Event(EV_Player_JoinDMTeam);
-                join->AddString(team == TEAM_ALLIES ? "allies" : "axis");
-                controlledEnt->PostEvent(join, time);
-                return;
-            }
-        }
-
         controlledEnt->PostEvent(EV_Player_AutoJoinDMTeam, time);
         return;
     }
@@ -344,6 +331,11 @@ bool BotController::CheckWindows(void)
     return false;
 }
 
+static bool IsIdleWeaponAnim(int anim)
+{
+    return anim == VM_ANIM_IDLE || (anim >= VM_ANIM_IDLE_0 && anim <= VM_ANIM_IDLE_2);
+}
+
 void BotController::CheckValidWeapon()
 {
     Weapon *weapon = controlledEnt->GetActiveWeapon(WEAPON_MAIN);
@@ -353,6 +345,15 @@ void BotController::CheckValidWeapon()
     } else if (!weapon->HasAmmo(FIRE_PRIMARY) && !controlledEnt->GetNewActiveWeapon()) {
         // In case the current weapon has no ammo, use the best available weapon
         UseWeaponWithAmmo();
+    } else if ((weapon->GetWeaponClass() & WEAPON_CLASS_GRENADE)
+               && !controlledEnt->GetNewActiveWeapon() && !controlledEnt->GetWeaponChargeStartTime()
+               && !(m_botCmd.buttons & (BUTTON_ATTACKLEFT | BUTTON_ATTACKRIGHT))
+               && IsIdleWeaponAnim(controlledEnt->client->ps.iViewModelAnim)) {
+        // Prefer a newly acquired firearm without interrupting an active throw.
+        Weapon *best = FindWeaponWithAmmo();
+        if (best && !(best->GetWeaponClass() & WEAPON_CLASS_GRENADE)) {
+            controlledEnt->useWeapon(best, WEAPON_MAIN);
+        }
     }
 }
 
@@ -1275,9 +1276,7 @@ void BotController::State_AttackGrenade(Weapon& weapon)
         }
     } else if (viewModelAnim != VM_ANIM_CHARGE) {
         // A new grenade charge needs a fresh press after the weapon is ready.
-        const bool idle = viewModelAnim == VM_ANIM_IDLE
-                       || (viewModelAnim >= VM_ANIM_IDLE_0 && viewModelAnim <= VM_ANIM_IDLE_2);
-        if (!idle || !weapon.ReadyToFire(FIRE_PRIMARY, qfalse)) {
+        if (!IsIdleWeaponAnim(viewModelAnim) || !weapon.ReadyToFire(FIRE_PRIMARY, qfalse)) {
             return;
         }
 
@@ -1286,6 +1285,12 @@ void BotController::State_AttackGrenade(Weapon& weapon)
         aimDirection.normalize();
         AngleVectors(controlledEnt->GetViewAngles(), forward, NULL, NULL);
         if (DotProduct(forward, aimDirection) < 0.995f) {
+            return;
+        }
+
+        // Leave the button up so CheckValidWeapon can select a newly loaded firearm.
+        Weapon *best = FindWeaponWithAmmo();
+        if (best && !(best->GetWeaponClass() & WEAPON_CLASS_GRENADE)) {
             return;
         }
     }

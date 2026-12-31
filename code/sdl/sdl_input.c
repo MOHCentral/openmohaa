@@ -1068,7 +1068,7 @@ static void IN_ProcessEvents( void )
 				else if( keys[K_CTRL].down && key >= 'a' && key <= 'z' )
 					Com_QueueEvent( in_eventTime, SE_CHAR, CTRL(key), 0, 0, NULL );
 
-				IN_ConsoleCompositionKeyDown( &consoleComposition, key );
+				IN_ConsoleCompositionKeyDown( &consoleComposition, key, e.key.keysym.sym );
 				break;
 
 			case SDL_KEYUP:

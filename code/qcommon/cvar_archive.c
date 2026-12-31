@@ -101,9 +101,9 @@ static int Cvar_ArchiveFormatLine(char *line, size_t capacity, const char *name,
     }
 
     /* Hex tokens have no quotes, separators, comments, or whitespace. */
-    if (nameLength > (capacity - 32) / 2 || valueLength > (capacity - 32) / 2
+    if (nameLength > capacity || valueLength > capacity
         || (safeName ? nameLength : 1 + 2 * nameLength)
-            + (valueLength ? 2 * valueLength : 1) + 12 > capacity) return 0;
+            + (valueLength ? 2 * valueLength : 1) + sizeof("setahex  \n") > capacity) return 0;
     strcpy(line, "setahex ");
     if (safeName) {
         strcat(line, name);

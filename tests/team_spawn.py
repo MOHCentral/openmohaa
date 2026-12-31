@@ -52,7 +52,9 @@ CASES = (
 # deathmatch geometry there for this run with the same scripted team points.
 CASES += (
     dict(CASES[0], name="objective_on_dm", map="obj/mohdm6", script="maps/obj/mohdm6.scr", gametype=4),
+    dict(CASES[0], name="balanced_preferences"),
     dict(CASES[0], name="all_disabled", disabled=True),
+    dict(CASES[0], name="reenabled", disabled=True, reenable=True),
 )
 
 
@@ -94,6 +96,18 @@ def script_for(case):
                 f"    local.{team}_blocker setsize ( -16 -16 0 ) ( 16 16 96 )",
                 f"    local.{team}_blocker solid",
             ]
+    if case.get("reenable"):
+        lines += [
+            "    while ($player.size < 2)",
+            "        waitframe",
+            "    wait 2",
+            '    println ("TEAM_SPAWN enabling " + $playerstart.size)',
+            "    for (local.i = 1; local.i <= $playerstart.size; local.i++)",
+            "    {",
+            "        $playerstart[local.i] enablespawn",
+            "    }",
+            "    wait 3",
+        ]
     lines += [
         '    println "TEAM_SPAWN ready"',
         "end",
@@ -160,6 +174,10 @@ def run_case(args, case):
             "sv_numbots": 2,
             "g_bot_initial_spawn_delay": 2,
         }
+        if case["name"] == "balanced_preferences":
+            # Both preferences are queued before either bot joins. Balance
+            # must be checked at join time to put the second bot on Axis.
+            settings.update(sv_sharedbots=0, g_teambalance=1, g_bot0_team="allies", g_bot1_team="allies")
         for key, value in settings.items():
             cmd.extend(("+set", key, str(value)))
         cmd.extend(("+map", case["map"]))
@@ -196,9 +214,14 @@ def run_case(args, case):
             raise AssertionError(f"{case['name']}: unexpected telefrag\n{evidence}")
 
         if case.get("disabled"):
-            observers = re.findall(r"TEAM_SPAWN player (allies|axis) .* spectator 1", log)
-            if set(observers) != {"allies", "axis"}:
-                raise AssertionError(f"Expected both players to spectate\n{evidence}")
+            before, marker, after = log.partition("TEAM_SPAWN enabling 76")
+            states = re.compile(r"TEAM_SPAWN player (allies|axis) .* spectator ([01])")
+            if sorted(states.findall(before)) != [("allies", "1"), ("axis", "1")]:
+                raise AssertionError(f"Expected both players to wait as spectators\n{evidence}")
+            if case.get("reenable"):
+                if not marker or set(states.findall(after)) != {("allies", "0"), ("axis", "0")}:
+                    raise AssertionError(f"Expected both teams to return to play after enabling starts\n{evidence}")
+                spawns = team_spawns(after)
         elif case.get("neutral"):
             if "TEAM_SPAWN starts 26" not in log:
                 raise AssertionError(f"{case['name']}: team starts were not removed\n{evidence}")

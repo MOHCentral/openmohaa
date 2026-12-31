@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 
+#include <cerrno>
 #include "q_shared.h"
 #include "qcommon.h"
 #include "unzip.h"
@@ -1136,6 +1137,7 @@ fileHandle_t FS_FOpenFileWrite_HomeConfig( const char *filename ) {
  * another search path. Used for private, opt-in console history. */
 long FS_FOpenFileRead_HomeConfig( const char *filename, fileHandle_t *file ) {
 	fileHandle_t f;
+	const char *ospath;
 
 	*file = 0;
 	if ( !fs_searchpaths ) {
@@ -1143,18 +1145,20 @@ long FS_FOpenFileRead_HomeConfig( const char *filename, fileHandle_t *file ) {
 	}
 	if ( !filename || !*filename || filename[0] == '/' || filename[0] == '\\'
 		 || strstr( filename, ".." ) || strstr( filename, "::" ) ) {
-		return -1;
+		return FS_HOMECONFIG_READ_ERROR;
 	}
 
 	f = FS_HandleForFile();
 	fsh[f].zipFile = qfalse;
 	Q_strncpyz( fsh[f].name, filename, sizeof( fsh[f].name ) );
-	fsh[f].handleFiles.file.o = Sys_FOpen(
-		FS_BuildOSPath(fs_homeconfigpath->string, fs_gamedir, filename), "rb");
+	ospath = FS_BuildOSPath(fs_homeconfigpath->string, fs_gamedir, filename);
+	errno = 0;
+	fsh[f].handleFiles.file.o = Sys_FOpen(ospath, "rb");
 	fsh[f].handleSync = qfalse;
 	if ( !fsh[f].handleFiles.file.o ) {
+		const int error = errno;
 		Com_Memset( &fsh[f], 0, sizeof( fsh[f] ) );
-		return -1;
+		return error == ENOENT ? FS_HOMECONFIG_NOT_FOUND : FS_HOMECONFIG_READ_ERROR;
 	}
 	*file = f;
 	return FS_filelength(f);

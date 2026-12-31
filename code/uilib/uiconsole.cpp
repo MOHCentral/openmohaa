@@ -38,7 +38,8 @@ bool LoadHomeHistory(ConsoleHistoryStore& history)
 	fileHandle_t file = 0;
 	const long length = FS_FOpenFileRead_HomeConfig(path.c_str(), &file);
 	if (!file) {
-		return false;
+		// Only a missing file is safe to initialize from scratch.
+		return length == FS_HOMECONFIG_NOT_FOUND;
 	}
 	if (length < 0 || length > static_cast<long>(ConsoleHistoryStore::MaxFileBytes)) {
 		FS_FCloseFile(file);
@@ -53,9 +54,11 @@ bool LoadHomeHistory(ConsoleHistoryStore& history)
 
 void SaveHomeHistory(const std::string& line)
 {
+	if (!ConsoleHistoryStore::IsPersistable(line)) {
+		return;
+	}
 	ConsoleHistoryStore history;
-	LoadHomeHistory(history);
-	if (!history.Add(line)) {
+	if (!LoadHomeHistory(history) || !history.Add(line)) {
 		return;
 	}
 

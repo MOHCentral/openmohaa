@@ -25,8 +25,15 @@ def check(server, game, data):
         # Add observable markers beside the stock visibility commands in a
         # temporary overlay. No game assets are modified or bundled.
         path = "models/weapons/M18_smoke_grenade_base.txt"
-        with ZipFile(root / "mainta" / "pak3.pk3") as original:
-            body = original.read(path)
+        # The dedicated distribution only has the earlier copy in pak1.
+        # Prefer the last stock override, as the game does.
+        for pack in sorted((root / "mainta").glob("pak*.pk3"), reverse=True):
+            with ZipFile(pack) as original:
+                if path in original.namelist():
+                    body = original.read(path)
+                    break
+        else:
+            raise FileNotFoundError(f"{path} missing from the Spearhead packs in {data / 'mainta'}")
         for flag, scale in ((b"-nodraw", b"1.5"), (b"+nodraw", b"0.5")):
             command = b"enter surface all " + flag
             body = body.replace(command, b"enter scale " + scale + b"\n" + command)
