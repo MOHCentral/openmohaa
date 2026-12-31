@@ -140,6 +140,8 @@ static void RunSubtest(const char *binDir, const char *homeDir, const char *xdgD
         CHECK(setenv("PATH", binDir, 1) == 0);
         CHECK(setenv("DESKTOP_SESSION", "gnome", 1) == 0);
         CHECK(unsetenv("FLATPAK_ID") == 0);
+        CHECK(unsetenv("XDG_DATA_HOME") == 0);
+        CHECK(unsetenv("XDG_STATE_HOME") == 0);
         CHECK(setenv("HOME", homeDir, 1) == 0);
         CHECK(setenv("XDG_CONFIG_HOME", xdgDir, 1) == 0);
 
