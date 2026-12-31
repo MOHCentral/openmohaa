@@ -1302,6 +1302,25 @@ static void SV_Disconnect_f( client_t *cl ) {
 	SV_DropClient( cl, "disconnected" );
 }
 
+// Fixed in OPM
+//  Reject missing or excessive cp checksums before indexing the final value.
+static qboolean SV_ReadClientPakChecksums(int *checksums, int capacity, int *pakCount)
+{
+    int argCount = Cmd_Argc();
+    int argIndex;
+
+    if (argCount < 2 || argCount - 1 > capacity) {
+        return qfalse;
+    }
+
+    for (argIndex = 1; argIndex < argCount; argIndex++) {
+        checksums[argIndex - 1] = atoi(Cmd_Argv(argIndex));
+    }
+
+    *pakCount = argCount - 2;
+    return qtrue;
+}
+
 /*
 =================
 SV_VerifyPaks_f
@@ -1316,7 +1335,7 @@ This routine would be a bit simpler with a goto but i abstained
 =================
 */
 static void SV_VerifyPaks_f( client_t *cl ) {
-	int nChkSum1, nChkSum2, nClientPaks, nServerPaks, i, j, nCurArg;
+	int nChkSum1, nChkSum2, nClientPaks, nServerPaks, i, j;
 	int nClientChkSum[1024];
 	int nServerChkSum[1024];
 	const char *pPaks, *pArg;
@@ -1336,9 +1355,7 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 			bGood = (FS_FileIsInPAK("vm/ui.qvm", &nChkSum2) == 1);
 			*/
 
-		nClientPaks = Cmd_Argc();
-
-		nCurArg = 1;
+		bGood = SV_ReadClientPakChecksums(nClientChkSum, ARRAY_LEN(nClientChkSum), &nClientPaks);
 		/*
 		// start at arg 2 ( skip serverId cl_paks )
 		nCurArg = 1;
@@ -1389,14 +1406,6 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 				break;
 			}
 			*/
-			// store checksums since tokenization is not re-entrant
-			for (i = 0; nCurArg < nClientPaks; i++) {
-				nClientChkSum[i] = atoi(Cmd_Argv(nCurArg++));
-			}
-
-			// store number to compare against (minus one cause the last is the number of checksums)
-			nClientPaks = i - 1;
-
 			// make sure none of the client check sums are the same
 			// so the client can't send 5 the same checksums
 			for (i = 0; i < nClientPaks; i++) {
@@ -2001,6 +2010,13 @@ void SV_UserVoip(client_t *cl, msg_t *msg, qboolean ignoreData)
 
 	if (msg->readcount > msg->cursize)
 		return;   // short/invalid packet, bail.
+
+	// Fixed in OPM
+	//  MSG_ReadShort can return a negative value for a malformed length.
+	if (packetsize < 0) {
+		msg->readcount = msg->cursize + 1;
+		return;
+	}
 
 	if (packetsize > sizeof (encoded)) {  // overlarge packet?
 		int bytesleft = packetsize;

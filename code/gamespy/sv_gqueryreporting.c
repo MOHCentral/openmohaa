@@ -779,7 +779,9 @@ static void send_final(qr_t qrec, struct sockaddr* sender, char* outbuf, char* v
         keylen = (int)strlen(validation);
         if (keylen > 128)
             return;
-        strcpy(encrypted_val, validation);
+        // Fixed in OPM
+        //  Encryption uses keylen bytes; copying a 128-byte value's terminator overflows the buffer.
+        memcpy(encrypted_val, validation, (size_t)keylen);
         gs_encrypt((uchar*)qrec->secret_key, (int)strlen(qrec->secret_key), (uchar*)encrypted_val, keylen);
         gs_encode((uchar*)encrypted_val, keylen, (uchar*)encoded_val);
         snprintf(keyvalue, sizeof(keyvalue), "\\validate\\%s", encoded_val);

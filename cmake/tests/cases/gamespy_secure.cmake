@@ -1,0 +1,22 @@
+if(UNIX AND NOT EMSCRIPTEN AND CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    add_executable(test_gamespy_secure ${CMAKE_SOURCE_DIR}/tests/test_gamespy_secure.c)
+    target_include_directories(test_gamespy_secure PRIVATE ${SOURCE_DIR}/gamespy)
+    target_compile_options(test_gamespy_secure PRIVATE -ffunction-sections)
+    set_target_properties(test_gamespy_secure PROPERTIES INTERPROCEDURAL_OPTIMIZATION FALSE)
+
+    if(APPLE)
+        target_compile_definitions(test_gamespy_secure PRIVATE _FORTIFY_SOURCE=2)
+        target_compile_options(test_gamespy_secure PRIVATE -O2)
+        target_link_options(test_gamespy_secure PRIVATE -Wl,-dead_strip)
+    else()
+        target_link_options(test_gamespy_secure PRIVATE -Wl,--gc-sections)
+    endif()
+
+    if(NOT APPLE)
+        target_compile_options(test_gamespy_secure PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+        target_link_options(test_gamespy_secure PRIVATE -fsanitize=address)
+    endif()
+
+    add_test(NAME test_gamespy_secure COMMAND test_gamespy_secure)
+    set_tests_properties(test_gamespy_secure PROPERTIES TIMEOUT 15)
+endif()

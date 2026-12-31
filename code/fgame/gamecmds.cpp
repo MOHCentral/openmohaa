@@ -37,6 +37,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "consoleevent.h"
 #include "g_bot.h"
 #include "scriptmaster.h"
+#include "gamecmds_client_policy.h"
 
 typedef struct {
     const char *command;
@@ -275,12 +276,12 @@ qboolean G_ProcessClientCommand(gentity_t *ent)
     player->m_lastcommand = cmd;
 
     for (cmds = G_ConsoleCmds; cmds->command != NULL; cmds++) {
-        // if we have multiple clients and this command isn't allowed by multiple clients, skip it
-        if ((game.maxclients > 1) && (!cmds->allclients)) {
-            continue;
-        }
-
         if (!Q_stricmp(cmd, cmds->command)) {
+            // Fixed in OPM
+            //  Restrict console-only commands in multiplayer even with one client slot.
+            if (!G_ClientConsoleCommandAllowed(allowDev, cmds->allclients)) {
+                return qfalse;
+            }
             return cmds->func(ent);
         }
     }
