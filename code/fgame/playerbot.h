@@ -38,6 +38,7 @@ typedef struct nodeAttract_s {
 
 class BotController;
 class BotRotation;
+class Door;
 class FuncLadder;
 
 class BotMovement
@@ -50,6 +51,7 @@ public:
 
     void MoveThink(usercmd_t& botcmd, BotRotation& rotation);
     bool ShouldAvoidLadder(const Entity *ladder) const;
+    Entity *GetLadderClimbBlocker() const;
 
     void AvoidPath(
         Vector vPos,
@@ -242,6 +244,13 @@ private:
         bool               holdingUse      = false;
     } objective;
 
+    struct DoorUse {
+        SafePtr<Door> master;
+        Vector        approachOrigin{0, 0, 0};
+        int           nextPress = 0;
+        int           presses   = 0;
+    } doorUse;
+
     // Input
     usercmd_t  m_botCmd;
     usereyes_t m_botEyes;
@@ -267,9 +276,11 @@ private:
     void    UseWeaponWithAmmo(void);
     void    ChoosePrimaryWeapon(void);
 
-    void CheckUse(void);
-    bool CheckWindows(void);
-    void CheckValidWeapon(void);
+    void    CheckUse(void);
+    Entity *GetPathBlocker();
+    void    TryUseDoor(Door& door);
+    bool    CheckWindows(void);
+    void    CheckValidWeapon(void);
 
     void State_DefaultBegin(void);
     void State_DefaultEnd(void);

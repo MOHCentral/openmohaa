@@ -340,6 +340,35 @@ bool BotMovement::ShouldAvoidLadder(const Entity *ladder) const
     return static_cast<Entity *>(m_pFailedLadder) == ladder && level.inttime < m_iLadderRetryTime;
 }
 
+Entity *BotMovement::GetLadderClimbBlocker() const
+{
+    if (m_ladderMove != LadderMove::Climbing || !m_bClimbUp) {
+        return nullptr;
+    }
+
+    Vector forward;
+    controlledEntity->angles.AngleVectorsLeft(&forward);
+    const Vector origin = controlledEntity->origin;
+    const Vector mins   = controlledEntity->mins;
+    const Vector maxs   = controlledEntity->maxs;
+    const Vector head   = origin - forward * 12.06f + Vector(0, 0, maxs.z - 8.0f);
+
+    // Match the clearance checks in Player::CondCanClimbUpLadder and CondCanGetOffLadderTop.
+    constexpr char reason[] = "BotMovement::GetLadderClimbBlocker";
+    trace_t trace = G_Trace(head, vec_zero, vec_zero, head + forward * 40, controlledEntity, MASK_LADDER, true, reason);
+    if (trace.ent && trace.ent->entity == m_pLadder) {
+        trace = G_Trace(origin, mins, maxs, origin + Vector(0, 0, 16), controlledEntity, MASK_BEAM, true, reason);
+    } else if (trace.fraction == 1.0f) {
+        const Vector top = origin + Vector(0, 0, 98);
+        trace = G_Trace(origin, mins, maxs, top, controlledEntity, MASK_BEAM, true, reason);
+        if (trace.fraction == 1.0f) {
+            trace = G_Trace(top, mins, maxs, top + forward * 16, controlledEntity, MASK_BEAM, true, reason);
+        }
+    }
+
+    return trace.fraction < 1.0f && trace.ent ? trace.ent->entity : nullptr;
+}
+
 Vector BotMovement::CalculateDir(const Vector& delta) const
 {
     Vector dir;

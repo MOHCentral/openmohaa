@@ -17,7 +17,7 @@ MAP_SCRIPT = f"maps/{MAP}.scr"
 FIXTURE = Path(__file__).with_name("bot_ladder.scr")
 
 
-def install_fixture(data, root):
+def install_fixture(data, root, fixture=FIXTURE):
     for folder in ("main", "mainta"):
         (root / folder).mkdir()
         for pack in (data / folder).iterdir():
@@ -29,14 +29,15 @@ def install_fixture(data, root):
             script = next((name for name in stock.namelist() if name.lower() == MAP_SCRIPT), None)
             if script:
                 # Start the fixture alongside the stock map script in the temporary profile.
-                with ZipFile(root / "mainta" / "zz_bot_ladder_test.pk3", "w") as overlay:
-                    overlay.writestr(MAP_SCRIPT, b"exec tests/bot_ladder.scr\r\n" + stock.read(script))
-                    overlay.write(FIXTURE, "tests/bot_ladder.scr")
+                script_path = f"tests/{fixture.name}"
+                with ZipFile(root / "mainta" / f"zz_{fixture.stem}_test.pk3", "w") as overlay:
+                    overlay.writestr(MAP_SCRIPT, f"exec {script_path}\r\n".encode() + stock.read(script))
+                    overlay.write(fixture, script_path)
                 return
     raise RuntimeError("The Spearhead packs do not contain the Berlin map script")
 
 
-def run_server(args, root):
+def run_server(args, root, done_marker="BOT_LADDER_DONE"):
     home = root / "home"
     home.mkdir()
     server = shutil.copy2(args.server, root / args.server.name)
@@ -71,7 +72,7 @@ def run_server(args, root):
         try:
             while time.monotonic() < deadline and proc.poll() is None:
                 output = log.read_text(errors="replace")
-                if "BOT_LADDER_DONE" in output.splitlines():
+                if done_marker in output.splitlines():
                     proc.stdin.write(b"quit\n")
                     proc.stdin.flush()
                     if proc.wait(timeout=5) == 0:
@@ -82,6 +83,7 @@ def run_server(args, root):
         finally:
             if proc.poll() is None:
                 proc.kill()
+                proc.wait()
 
 
 class Sample(NamedTuple):

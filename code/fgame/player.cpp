@@ -12604,6 +12604,11 @@ qboolean Player::canUse(Entity *entity, bool requiresLookAt)
 
 int Player::getUseableEntities(int *touch, int maxcount, bool requiresLookAt)
 {
+    return getUseableEntities(touch, maxcount, m_vViewPos, m_vViewAng, requiresLookAt);
+}
+
+int Player::getUseableEntities(int *touch, int maxcount, const Vector& viewPos, const Vector& viewAngles, bool requiresLookAt)
+{
     Vector  end;
     Vector  start;
     trace_t trace;
@@ -12624,9 +12629,9 @@ int Player::getUseableEntities(int *touch, int maxcount, bool requiresLookAt)
         return 0;
     }
 
-    AngleVectors(m_vViewAng, offset, NULL, NULL);
+    AngleVectors(viewAngles, offset, NULL, NULL);
 
-    start = m_vViewPos;
+    start = viewPos;
 
     if (requiresLookAt) {
         min = Vector(-4.f, -4.f, -4.f);
@@ -12635,7 +12640,7 @@ int Player::getUseableEntities(int *touch, int maxcount, bool requiresLookAt)
         end[0] = start[0] + (offset[0] * 64.f);
         end[1] = start[1] + (offset[1] * 64.f);
 
-        if (m_vViewAng[0] > 0) {
+        if (viewAngles[0] > 0) {
             end[2] = start[2] + (offset[2] * 88.f);
         } else {
             end[2] = start[2] + (offset[2] * 40.f);
