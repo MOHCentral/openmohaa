@@ -673,7 +673,8 @@ Event EV_Player_WaitForPlayerState
     "part state",
     "Waits until the player's torso or legs enters the exact named state. "
     "The part must be torso or legs; an already active state returns immediately.",
-    EV_NORMAL
+    EV_NORMAL,
+    Event::RegistrationOrder::Append
 );
 Event EV_Player_LogStats
 (
