@@ -46,6 +46,11 @@ namespace VotePolicy
                 return false;
             }
         }
+        if (value.find("//") != std::string_view::npos
+            || value.find("/*") != std::string_view::npos
+            || value.find("*/") != std::string_view::npos) {
+            return false;
+        }
         return true;
     }
 
