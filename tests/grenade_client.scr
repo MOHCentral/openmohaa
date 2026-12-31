@@ -1,0 +1,24 @@
+main:
+    level waittill spawn
+    while (1)
+    {
+        local.action = getcvar "grenade_check"
+        if (local.action != "" && $player.size > 0)
+        {
+            local.weapon = $player[1] getactiveweap 0
+            if (local.weapon != NULL)
+            {
+                println ("GRENADE_CHECK " + local.action + " " + local.weapon.model)
+                if (local.action == "hide")
+                    local.weapon surface all "+nodraw"
+                if (local.action == "restore")
+                {
+                    local.weapon anim idle_empty
+                    local.weapon anim idle
+                }
+            }
+            setcvar "grenade_check" ""
+        }
+        waitframe
+    }
+end

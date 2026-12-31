@@ -11,16 +11,20 @@ import time
 from zipfile import ZipFile
 
 
+def stage_packs(root, data):
+    for folder in ("main", "mainta"):
+        (root / folder).mkdir()
+        for pack in (data / folder).iterdir():
+            if pack.is_file() and re.fullmatch(r"pak\d\w*\.pk3", pack.name, re.I):
+                (root / folder / pack.name.lower()).symlink_to(pack.resolve())
+
+
 def check(server, game, data):
     with tempfile.TemporaryDirectory(prefix="openmohaa-grenade-") as directory:
         root = Path(directory)
         home = root / "home"
         home.mkdir()
-        for folder in ("main", "mainta"):
-            (root / folder).mkdir()
-            for pack in (data / folder).iterdir():
-                if pack.is_file() and re.fullmatch(r"pak\d\w*\.pk3", pack.name, re.I):
-                    (root / folder / pack.name.lower()).symlink_to(pack.resolve())
+        stage_packs(root, data)
 
         # Add observable markers beside the stock visibility commands in a
         # temporary overlay. No game assets are modified or bundled.
