@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "q_shared.h"
 #include "qcommon.h"
+#include "cvar_archive.h"
 
 cvar_t		*cvar_vars = NULL;
 cvar_t		*cvar_cheats;
@@ -1200,6 +1201,46 @@ void Cvar_SetA_f( void ) {
 	v->flags |= CVAR_ARCHIVE;
 }
 
+/* A generated-config escape hatch for names or values that the command
+ * tokenizer cannot safely represent inside quotes. The tokens are hex, and
+ * decoding only sets a cvar; it never executes the decoded text. */
+static void Cvar_SetAHex_f( void ) {
+	const char *encodedName;
+	const char *encodedValue;
+	char *name;
+	char *value;
+	cvar_t *var;
+
+	if ( Cmd_Argc() != 3 ) {
+		Com_Printf( "usage: setahex <name or @hex-name> <hex-value>\n" );
+		return;
+	}
+	encodedName = Cmd_Argv(1);
+	encodedValue = Cmd_Argv(2);
+	name = (char *)malloc(strlen(encodedName) + 1);
+	value = (char *)malloc(strlen(encodedValue) / 2 + 1);
+	if (!name || !value || !Cvar_ArchiveDecodeName(encodedName, name, strlen(encodedName) + 1)
+		|| !Cvar_ArchiveDecodeHex(encodedValue, value, strlen(encodedValue) / 2 + 1)
+		|| !*name || !Cvar_ValidateString(name)) {
+		Com_Printf( S_COLOR_YELLOW "WARNING: invalid setahex entry\n" );
+		free(name);
+		free(value);
+		return;
+	}
+
+	var = Cvar_Set2(name, value, qfalse);
+	if (var && !(var->flags & CVAR_ARCHIVE)) {
+		var->flags |= CVAR_ARCHIVE;
+		cvar_modifiedFlags |= CVAR_ARCHIVE;
+	}
+	free(name);
+	free(value);
+}
+
+static void Cvar_ArchiveWriteFS(void *context, const char *text, size_t length) {
+	FS_Write(text, length, *(fileHandle_t *)context);
+}
+
 /*
 ============
 Cvar_WriteVariables
@@ -1211,32 +1252,27 @@ with the archive flag set to qtrue.
 void Cvar_WriteVariables(fileHandle_t f)
 {
 	cvar_t	*var;
-	char	buffer[1024];
+	cvarArchiveEntry_t entries[MAX_CVARS];
+	size_t count = 0;
+	int skipped;
 
 	for (var = cvar_vars; var; var = var->next)
 	{
 		if(!var->name || Q_stricmp( var->name, "cl_cdkey" ) == 0)
 			continue;
 
-		if( var->flags & CVAR_ARCHIVE ) {
-			// write the latched value, even if it hasn't taken effect yet
-			if ( var->latchedString ) {
-				if( strlen( var->name ) + strlen( var->latchedString ) + 10 > sizeof( buffer ) ) {
-					Com_Printf( S_COLOR_YELLOW "WARNING: value of variable "
-							"\"%s\" too long to write to file\n", var->name );
-					continue;
-				}
-				Com_sprintf (buffer, sizeof(buffer), "seta %s \"%s\"\n", var->name, var->latchedString);
-			} else {
-				if( strlen( var->name ) + strlen( var->string ) + 10 > sizeof( buffer ) ) {
-					Com_Printf( S_COLOR_YELLOW "WARNING: value of variable "
-							"\"%s\" too long to write to file\n", var->name );
-					continue;
-				}
-				Com_sprintf (buffer, sizeof(buffer), "seta %s \"%s\"\n", var->name, var->string);
-			}
-			FS_Write( buffer, strlen( buffer ), f );
+		if( var->flags & CVAR_ARCHIVE && count < MAX_CVARS ) {
+			entries[count].name = var->name;
+			// Write the latched value even if it has not taken effect yet.
+			entries[count].value = var->latchedString ? var->latchedString : var->string;
+			++count;
 		}
+	}
+	skipped = Cvar_ArchiveWrite(entries, count, Cvar_ArchiveWriteFS, &f);
+	if (skipped < 0) {
+		Com_Printf(S_COLOR_YELLOW "WARNING: could not sort archived variables for writing\n");
+	} else if (skipped > 0) {
+		Com_Printf(S_COLOR_YELLOW "WARNING: %d archived variable(s) could not be written\n", skipped);
 	}
 }
 
@@ -1762,6 +1798,7 @@ void Cvar_Init (void)
 	Cmd_SetCommandCompletionFunc( "setu", Cvar_CompleteCvarName );
 	Cmd_AddCommand ("seta", Cvar_Set_f);
 	Cmd_SetCommandCompletionFunc( "seta", Cvar_CompleteCvarName );
+	Cmd_AddCommand ("setahex", Cvar_SetAHex_f);
 	Cmd_AddCommand ("reset", Cvar_Reset_f);
 	Cmd_SetCommandCompletionFunc( "reset", Cvar_CompleteCvarName );
 	Cmd_AddCommand ("unset", Cvar_Unset_f);
