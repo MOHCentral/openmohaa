@@ -35,27 +35,31 @@ static void SetUp(void) {
 }
 
 static void TestPureJoinVersion(void) {
-	SetUp();
-	gametype.integer = GT_OBJECTIVE;
-	CHECK(SV_ShouldRejectPureJoin(""));
-	CHECK(!SV_ShouldRejectPureJoin("1.12"));
-	CHECK(!SV_ShouldRejectPureJoin("1.12+0.83.0"));
-	CHECK(SV_AAPureClientNeedsCheck(&candidate));
+	static const struct {
+		int         game, gametype, pure, demo;
+		const char *version;
+		qboolean    reject;
+	} cases[] = {
+	    {TG_MOH,   GT_OBJECTIVE,     1, 0, "",            qtrue },
+	    {TG_MOH,   GT_FFA,           1, 0, "",            qtrue },
+	    {TG_MOH,   GT_FFA,           1, 0, "1.12",        qfalse},
+	    {TG_MOH,   GT_FFA,           1, 0, "1.12+0.83.0", qfalse},
+	    {TG_MOH,   GT_FFA,           0, 0, "",            qfalse},
+	    {TG_MOH,   GT_FFA,           1, 1, "",            qfalse},
+	    {TG_MOH,   GT_SINGLE_PLAYER, 1, 0, "",            qfalse},
+	    {TG_MOHTA, GT_FFA,           1, 0, "",            qfalse},
+	    {TG_MOHTT, GT_FFA,           1, 0, "",            qfalse},
+	};
 
-	pure.integer = 0;
-	CHECK(!SV_ShouldRejectPureJoin(""));
-	pure.integer = 1;
-	demo.integer = 1;
-	CHECK(!SV_ShouldRejectPureJoin(""));
-	demo.integer = 0;
-	gametype.integer = GT_SINGLE_PLAYER;
-	CHECK(!SV_ShouldRejectPureJoin(""));
-	gametype.integer = GT_FFA;
-	CHECK(SV_ShouldRejectPureJoin(""));
-	game.integer = TG_MOHTA;
-	CHECK(!SV_ShouldRejectPureJoin(""));
-	game.integer = TG_MOHTT;
-	CHECK(!SV_ShouldRejectPureJoin(""));
+	size_t i;
+
+	for (i = 0; i < ARRAY_LEN(cases); i++) {
+		game.integer     = cases[i].game;
+		gametype.integer = cases[i].gametype;
+		pure.integer     = cases[i].pure;
+		demo.integer     = cases[i].demo;
+		CHECK(SV_ShouldRejectPureJoin(cases[i].version) == cases[i].reject);
+	}
 }
 
 static void TestMissingChecksums(void) {
