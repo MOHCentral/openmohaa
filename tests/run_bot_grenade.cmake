@@ -77,6 +77,8 @@ foreach(expected IN ITEMS
     "AMMO_AFTER_empty_pistol_1=0"
     "WEAPON_melee_fallback=models/weapons/colt45.tik"
     "WEAPON_rearm=models/weapons/m1_garand.tik"
+    "WEAPON_before_pickup=models/weapons/m2frag_grenade.tik"
+    "WEAPON_pickup=models/weapons/m1_garand.tik"
     "DONE")
     string(FIND "\n${log}\n" "\nBOT_GRENADE_${expected}\n" found)
     if(found EQUAL -1)

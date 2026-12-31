@@ -261,6 +261,11 @@ bool BotController::CheckWindows(void)
     return false;
 }
 
+static bool IsIdleWeaponAnim(int anim)
+{
+    return anim == VM_ANIM_IDLE || (anim >= VM_ANIM_IDLE_0 && anim <= VM_ANIM_IDLE_2);
+}
+
 void BotController::CheckValidWeapon()
 {
     Weapon *weapon = controlledEnt->GetActiveWeapon(WEAPON_MAIN);
@@ -270,6 +275,15 @@ void BotController::CheckValidWeapon()
     } else if (!weapon->HasAmmo(FIRE_PRIMARY) && !controlledEnt->GetNewActiveWeapon()) {
         // In case the current weapon has no ammo, use the best available weapon
         UseWeaponWithAmmo();
+    } else if ((weapon->GetWeaponClass() & WEAPON_CLASS_GRENADE)
+               && !controlledEnt->GetNewActiveWeapon() && !controlledEnt->GetWeaponChargeStartTime()
+               && !(m_botCmd.buttons & (BUTTON_ATTACKLEFT | BUTTON_ATTACKRIGHT))
+               && IsIdleWeaponAnim(controlledEnt->client->ps.iViewModelAnim)) {
+        // Prefer a newly acquired firearm without interrupting an active throw.
+        Weapon *best = FindWeaponWithAmmo();
+        if (best && !(best->GetWeaponClass() & WEAPON_CLASS_GRENADE)) {
+            controlledEnt->useWeapon(best, WEAPON_MAIN);
+        }
     }
 }
 
@@ -1128,9 +1142,7 @@ void BotController::State_AttackGrenade(Weapon& weapon)
         }
     } else if (viewModelAnim != VM_ANIM_CHARGE) {
         // A new grenade charge needs a fresh press after the weapon is ready.
-        const bool idle = viewModelAnim == VM_ANIM_IDLE
-                       || (viewModelAnim >= VM_ANIM_IDLE_0 && viewModelAnim <= VM_ANIM_IDLE_2);
-        if (!idle || !weapon.ReadyToFire(FIRE_PRIMARY, qfalse)) {
+        if (!IsIdleWeaponAnim(viewModelAnim) || !weapon.ReadyToFire(FIRE_PRIMARY, qfalse)) {
             return;
         }
 
