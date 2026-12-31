@@ -1,10 +1,10 @@
 #!/bin/bash
 
-set -e
+set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-. ${SCRIPT_DIR}/lib-versions.sh
+. "${SCRIPT_DIR}/lib-versions.sh"
 
 ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 CODE="${ROOT}/code/thirdparty"
@@ -20,18 +20,22 @@ prepare()
 
     echo ${FILENAME}
 
-    local EXTRACT_LOG=$(mktemp)
-    curl -sL "${URL}" | tar -xvz -C "${CODE}" | tee "${EXTRACT_LOG}"
-    local DIR=$(head -n1 "${EXTRACT_LOG}")
-
-    echo $DIR
+    local EXTRACT_LOG DIR
+    EXTRACT_LOG=$(mktemp)
+    if ! curl -fsSL "${URL}" | tar -xvz -C "${CODE}" | tee "${EXTRACT_LOG}"; then
+        rm -f "${EXTRACT_LOG}"
+        return 1
+    fi
+    DIR=$(head -n1 "${EXTRACT_LOG}")
+    rm -f "${EXTRACT_LOG}"
+    [[ -n "$DIR" ]] || return 1
     if [ ! -d "${CODE}/${DIR}" ]; then
         DIR=$(dirname "$DIR")
     fi
-    echo $DIR
+    [[ "$DIR" != "." && "$DIR" != "./" ]] || return 1
 
     (
-        cd ${CODE}/${DIR}
+        cd "${CODE}/${DIR}"
         [[ -n "$COMMAND" ]] && eval "$COMMAND"
         find . -type f -not -regex ${INCLUDE_PATTERN} -delete
         find . -type f -regex ${EXCLUDE_PATTERN} -delete
@@ -81,23 +85,23 @@ prepare "https://github.com/libsdl-org/SDL/releases/download/release-${SDL_VERSI
     "\./include/.*\.h"
 
 TMPDIR=$(mktemp -d)
-cd ${TMPDIR}
+cd "${TMPDIR}"
 
 curl -sL "https://github.com/libsdl-org/SDL/releases/download/release-${SDL_VERSION}/SDL2-devel-${SDL_VERSION}-mingw.tar.gz" | tar -xvz
 curl -sL "https://github.com/libsdl-org/SDL/releases/download/release-${SDL_VERSION}/SDL2-devel-${SDL_VERSION}-VC.zip" \
     -o temp.zip && unzip -o temp.zip && rm temp.zip
 
-cp ${TMPDIR}/SDL2-${SDL_VERSION}/lib/x86/SDL2.dll ${CODE}/libs/win32/
-cp ${TMPDIR}/SDL2-${SDL_VERSION}/lib/x86/SDL2.lib ${CODE}/libs/win32/
-cp ${TMPDIR}/SDL2-${SDL_VERSION}/lib/x86/SDL2main.lib ${CODE}/libs/win32/
-cp ${TMPDIR}/SDL2-${SDL_VERSION}/i686-w64-mingw32/lib/libSDL2.dll.a ${CODE}/libs/win32/
-cp ${TMPDIR}/SDL2-${SDL_VERSION}/i686-w64-mingw32/lib/libSDL2main.a ${CODE}/libs/win32/
+cp "${TMPDIR}/SDL2-${SDL_VERSION}/lib/x86/SDL2.dll" "${CODE}/libs/win32/"
+cp "${TMPDIR}/SDL2-${SDL_VERSION}/lib/x86/SDL2.lib" "${CODE}/libs/win32/"
+cp "${TMPDIR}/SDL2-${SDL_VERSION}/lib/x86/SDL2main.lib" "${CODE}/libs/win32/"
+cp "${TMPDIR}/SDL2-${SDL_VERSION}/i686-w64-mingw32/lib/libSDL2.dll.a" "${CODE}/libs/win32/"
+cp "${TMPDIR}/SDL2-${SDL_VERSION}/i686-w64-mingw32/lib/libSDL2main.a" "${CODE}/libs/win32/"
 
-cp ${TMPDIR}/SDL2-${SDL_VERSION}/lib/x64/SDL2.dll ${CODE}/libs/win64/
-cp ${TMPDIR}/SDL2-${SDL_VERSION}/lib/x64/SDL2.lib ${CODE}/libs/win64/
-cp ${TMPDIR}/SDL2-${SDL_VERSION}/lib/x64/SDL2main.lib ${CODE}/libs/win64/
-cp ${TMPDIR}/SDL2-${SDL_VERSION}/x86_64-w64-mingw32/lib/libSDL2.dll.a ${CODE}/libs/win64/
-cp ${TMPDIR}/SDL2-${SDL_VERSION}/x86_64-w64-mingw32/lib/libSDL2main.a ${CODE}/libs/win64/
+cp "${TMPDIR}/SDL2-${SDL_VERSION}/lib/x64/SDL2.dll" "${CODE}/libs/win64/"
+cp "${TMPDIR}/SDL2-${SDL_VERSION}/lib/x64/SDL2.lib" "${CODE}/libs/win64/"
+cp "${TMPDIR}/SDL2-${SDL_VERSION}/lib/x64/SDL2main.lib" "${CODE}/libs/win64/"
+cp "${TMPDIR}/SDL2-${SDL_VERSION}/x86_64-w64-mingw32/lib/libSDL2.dll.a" "${CODE}/libs/win64/"
+cp "${TMPDIR}/SDL2-${SDL_VERSION}/x86_64-w64-mingw32/lib/libSDL2main.a" "${CODE}/libs/win64/"
 
 cd
-rm -r ${TMPDIR}
+rm -r "${TMPDIR}"

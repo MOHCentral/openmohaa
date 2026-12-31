@@ -1,11 +1,19 @@
-# Import variables from misc/lib-versions.sh
-file(STRINGS ${CMAKE_SOURCE_DIR}/misc/lib-versions.sh LIB_VERSIONS_CONTENT
-    REGEX "^[A-Z_]+=[^ ]+")
-foreach(LINE ${LIB_VERSIONS_CONTENT})
-    if(LINE MATCHES "^([A-Z_]+)=(.+)$")
-        set(${CMAKE_MATCH_1} ${CMAKE_MATCH_2})
+# Reconfigure incremental builds when the bundled library versions change.
+set(versionFile "${CMAKE_SOURCE_DIR}/misc/lib-versions.sh")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${versionFile}")
+file(STRINGS "${versionFile}" versionLines)
+set(requiredVersions CURL JPEG OGG OPENAL OPUS OPUSFILE SDL VORBIS ZLIB)
+foreach(line IN LISTS versionLines)
+    if(line MATCHES "^([A-Z_]+)_VERSION=([0-9][a-zA-Z0-9.-]*)$")
+        set(${CMAKE_MATCH_1}_VERSION "${CMAKE_MATCH_2}")
+        list(REMOVE_ITEM requiredVersions "${CMAKE_MATCH_1}")
+    elseif(NOT line MATCHES "^[ \t]*(#|$)")
+        message(FATAL_ERROR "Invalid library version in ${versionFile}: ${line}")
     endif()
 endforeach()
+if(requiredVersions)
+    message(FATAL_ERROR "Missing library versions in ${versionFile}: ${requiredVersions}")
+endif()
 
 include(libraries/curl)
 include(libraries/freetype)
