@@ -36,7 +36,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); std::exit(1); } } while (0)
 
 // Exercise the actual server module with deterministic engine boundaries.
-static client_t clients[2];
+static client_t clients[9];
+static client_t *recipient;
 static game_export_t gameExports;
 static int now, rights, kicked = -1;
 static std::map<std::string, xcommand_t> commands;
@@ -182,8 +183,9 @@ qboolean SV_GameCommand()
     if (tokens[1] == "0") rights = atoi(Cmd_Argv(2));
     return qtrue;
 }
-void QDECL SV_SendServerCommand(client_t *, const char *fmt, ...)
+void QDECL SV_SendServerCommand(client_t *cl, const char *fmt, ...)
 {
+    recipient = cl;
     char message[1024];
     va_list ap;
     va_start(ap, fmt);
@@ -208,6 +210,7 @@ static void Console(const char *s)
 
 static bool Client(const std::string& s, int slot = 0, bool ok = true)
 {
+    recipient = nullptr;
     reply.clear();
     queued.clear();
     setting.clear();
@@ -254,7 +257,8 @@ static void Permissions()
         {"ad_banip", 128}, {"ad_banipr", 128}, {"ad_banid", 128}, {"ad_banidr", 128},
         {"ad_banname", 128}, {"ad_listips", 384}, {"ad_listnames", 384}, {"ad_unbanip", 256},
         {"ad_unbanname", 256}, {"ad_chatfilteradd", 512}, {"ad_chatfilterremove", 512},
-        {"ad_listchatfilter", 512}, {"ad_dischat", 512}, {"ad_listadmins", 2048}, {"ad_rcon", 4096}
+        {"ad_listchatfilter", 512}, {"ad_dischat", 512}, {"ad_listadmins", 2048}, {"ad_rcon", 4096},
+        {"ad_status", ACCESSLEVEL_MAX}
     };
     CHECK(ACCESSLEVEL_MAX == 16383 && ACCESSLEVEL_BADCMD == 64 && ACCESSLEVEL_ADMINPROCMD == 1024);
     for (const auto& [cmd, mask] : masks) {
@@ -489,6 +493,134 @@ static void Dispatch()
     CHECK(!rights && Client("ad_login mod fixture") && reply.find("disabled") != std::string::npos);
 }
 
+static void AdminFeedback()
+{
+    ResetDirs();
+    Load(entry + "16383\n");
+    now += 60000;
+    CHECK(Client("ad_status") && reply.find("denied") != std::string::npos);
+    CHECK(Client("ad_login mod fixture"));
+    SV_AdminFrame();
+    CHECK(rights == ACCESSLEVEL_MAX);
+    strcpy(clients[1].name, "other");
+    clients[1].ping = 42;
+    CHECK(Client("ad_status") && recipient == clients && reply.find("#1 other") != std::string::npos);
+    CHECK(reply.find("42") != std::string::npos && reply.find("192.0.2.1") != std::string::npos);
+    CHECK(Client("ad_status 0") && reply.find("Invalid") != std::string::npos);
+    CHECK(Client("ad_status 2") && reply.find("No entries") != std::string::npos);
+    svs.iNumClients = 9;
+    strcpy(clients[8].name, "last player");
+    CHECK(Client("ad_status") && reply.find("ad_status 2") != std::string::npos);
+    CHECK(reply.find("last player") == std::string::npos);
+    CHECK(Client("ad_status 2") && reply.find("#8 last player") != std::string::npos);
+    svs.iNumClients  = 2;
+    clients[1].state = CS_FREE;
+    CHECK(Client("ad_status") && reply.find("other") == std::string::npos);
+    clients[1].state = CS_ACTIVE;
+    CHECK(Client("ad_login mod fixture", 1));
+    SV_AdminFrame();
+    CHECK(Client("ad_status", 1) && recipient == clients + 1 && reply.find("#1 other") != std::string::npos);
+
+    ClearLog();
+    CHECK(Client("ad_rcon sv_admin_add MOD fixture 32"));
+    SV_AdminFrame();
+    CHECK(reply.find("already exists") != std::string::npos && reply.find("full") == std::string::npos);
+    CHECK(recipient == clients && rights == ACCESSLEVEL_MAX && queued.empty());
+    CHECK(serverLog.find("already exists") != std::string::npos);
+    CHECK(Client("ad_rcon sv_admin_add bad fixture 0") && reply.find("Usage:") != std::string::npos);
+    CHECK(!*Cmd_Argv(3) && !*Cmd_Cmd() && rights == ACCESSLEVEL_MAX);
+
+    CHECK(Client("ad_rcon sv_admin_add \"New Mod\" \"temporary fixture\" 32"));
+    CHECK(queued.empty() && !*Cmd_Argv(3) && !*Cmd_Cmd());
+    SV_AdminFrame();
+    CHECK(recipient == clients && reply.find("New Mod added") != std::string::npos);
+    CHECK(reply.find("fixture") == std::string::npos && reply.find("ad_login") != std::string::npos && !rights);
+    CHECK(Client("ad_status") && reply.find("denied") != std::string::npos);
+    CHECK(Client("ad_status", 1) && reply.find("denied") != std::string::npos);
+    Console("sv_admin_reload");
+    CHECK(Client("ad_login \"New Mod\" \"temporary fixture\""));
+    SV_AdminFrame();
+    CHECK(rights == 32);
+    CHECK(Client("ad_status") && reply.find("#1 other") != std::string::npos);
+    CHECK(reply.find("192.0.2.1") == std::string::npos);
+    CHECK(Client("ad_rcon sv_admin_add forbidden fixture 32") && reply.find("denied") != std::string::npos);
+    CHECK(queued.empty() && !*Cmd_Argv(3) && !*Cmd_Cmd());
+    ClearLog();
+    Console("sv_admin_add MOD fixture 1");
+    CHECK(rights == 32 && serverLog.find("already exists") != std::string::npos);
+    CHECK(serverLog.find("full") == std::string::npos);
+    CHECK(Client("ad_logout"));
+    CHECK(Client("ad_login mod fixture"));
+    SV_AdminFrame();
+    CHECK(rights == ACCESSLEVEL_MAX);
+    CHECK(Client("ad_rcon sv_admin_del \"New Mod\""));
+    CHECK(!rights && reply.find("New Mod deleted") != std::string::npos && recipient == clients);
+
+    std::string full;
+    for (int i = 0; i < 64; ++i) {
+        full += "login=user" + std::to_string(i) + entry.substr(entry.find(" hash=")) + "4096\n";
+    }
+    Load(full);
+    ClearLog();
+    Console("sv_admin_add extra fixture 32");
+    CHECK(serverLog.find("full") != std::string::npos && serverLog.find("already exists") == std::string::npos);
+    now += 60000;
+    CHECK(Client("ad_login user1 fixture"));
+    SV_AdminFrame();
+    CHECK(Client("ad_rcon sv_admin_add extra fixture 32"));
+    SV_AdminFrame();
+    CHECK(reply.find("full") != std::string::npos && rights == ACCESSLEVEL_RCON);
+    CHECK(Client("ad_rcon sv_admin_add USER1 fixture 32"));
+    SV_AdminFrame();
+    CHECK(reply.find("already exists") != std::string::npos && rights == ACCESSLEVEL_RCON);
+    Load("");
+}
+
+static void PendingEdits()
+{
+    const std::string original = entry + "4096\n";
+    Load(original);
+    now += 60000;
+    auto start = []
+    {
+        CHECK(Client("ad_login mod fixture"));
+        SV_AdminFrame();
+        CHECK(rights == ACCESSLEVEL_RCON);
+        CHECK(Client("ad_rcon sv_admin_add pending fixture 38"));
+        CHECK(reply.find("Creating") != std::string::npos && queued.empty());
+    };
+    auto contents = []
+    {
+        std::ifstream file(homePath, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    };
+    start();
+    CHECK(Client("ad_rcon sv_admin_add second fixture 32") && reply.find("already being created") != std::string::npos);
+    CHECK(SV_AdminIdle(50) && contents() == original);
+    SV_AdminReset(clients);
+    SV_AdminFrame();
+    CHECK(!rights && contents() == original);
+    start();
+    CHECK(Client("ad_logout"));
+    SV_AdminFrame();
+    CHECK(!rights && contents() == original);
+    start();
+    Console("sv_admin_reload");
+    SV_AdminFrame();
+    CHECK(!rights && contents() == original);
+    start();
+    WriteFile(homePath + ".tmp", "busy");
+    SV_AdminFrame();
+    CHECK(rights == ACCESSLEVEL_RCON && reply.find("Failed to save") != std::string::npos && contents() == original);
+    std::filesystem::remove(homePath + ".tmp");
+    CHECK(Client("ad_rcon sv_admin_add pending fixture 38"));
+    // The operator changed our rights on disk while the hash was in flight.
+    WriteFile(homePath, entry + "32\n");
+    SV_AdminFrame();
+    CHECK(!rights && reply.find("accounts changed") != std::string::npos && contents() == entry + "32\n");
+    Load("");
+}
+
 static void Persistence()
 {
     Console("sv_admin_add owner temporary-fixture 38");
@@ -691,6 +823,8 @@ int main()
     ConfigLookupAndFeedback();
     Sessions();
     Dispatch();
+    AdminFeedback();
+    PendingEdits();
     Persistence();
     RebornImportAndLogins();
     CHECK(allServerLog.find("fixture") == std::string::npos);

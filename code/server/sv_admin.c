@@ -54,6 +54,7 @@ typedef struct {
 typedef struct {
     account_t *account, *pending;
     adminHash_t job;
+    account_t adding;
     int muted;
 } session_t;
 
@@ -400,7 +401,7 @@ static int ParseHashedFields(const char *loginVal, char *hashVal, int rights, ac
     return 1;
 }
 
-static int ParseAccount(char *line, int *sawPlaintext)
+static int ParseAccount(char *line, int *sawPlaintext, account_t *list, int *length)
 {
     parsedEntry_t fields;
     entryStatus_t status = ParseEntryFields(line, 0, &fields, sawPlaintext, NULL);
@@ -410,11 +411,11 @@ static int ParseAccount(char *line, int *sawPlaintext)
     if (status != ENTRY_OK || fields.password || !fields.hash) {
         return 0;
     }
-    if (count == ADMIN_CAPACITY || FindAccount(fields.login)
-        || !ParseHashedFields(fields.login, fields.hash, fields.rights, &accounts[count])) {
+    if (*length == ADMIN_CAPACITY || FindAccountIn(list, *length, fields.login)
+        || !ParseHashedFields(fields.login, fields.hash, fields.rights, &list[*length])) {
         return 0;
     }
-    ++count;
+    ++(*length);
     return 1;
 }
 
@@ -455,6 +456,7 @@ static void Logout(client_t *cl)
     session_t *session = &sessions[cl - svs.clients];
     SV_AdminWipe(&session->job, sizeof(session->job));
     session->pending = NULL;
+    SV_AdminWipe(&session->adding, sizeof(session->adding));
     if (session->account) {
         session->account = NULL;
         SV_AdminSync(cl);
@@ -476,11 +478,13 @@ static void RevokeAll(void)
 
 // A malformed file fails closed. Never overwrite an unreadable or malformed
 // file from an add/delete command.
-static loadStatus_t Load(char *loadedPath, size_t loadedPathSize, char *fallbackPath, size_t fallbackPathSize)
+static loadStatus_t ReadAccounts(
+    account_t *list, int *length, char *loadedPath, size_t loadedPathSize, char *fallbackPath, size_t fallbackPathSize
+)
 {
     char homePath[MAX_OSPATH];
     char basePath[MAX_OSPATH];
-    count = 0;
+    *length = 0;
     if (loadedPath && loadedPathSize) {
         loadedPath[0] = '\0';
     }
@@ -543,7 +547,7 @@ static loadStatus_t Load(char *loadedPath, size_t loadedPathSize, char *fallback
                 firstLine = 0;
             }
             if (valid) {
-                if (!ParseAccount(line, &sawPlaintext)) {
+                if (!ParseAccount(line, &sawPlaintext, list, length)) {
                     valid = 0;
                 }
             } else if (!sawPlaintext) {
@@ -569,7 +573,7 @@ static loadStatus_t Load(char *loadedPath, size_t loadedPathSize, char *fallback
             StripUtf8Bom(line);
         }
         if (valid) {
-            if (!ParseAccount(line, &sawPlaintext)) {
+            if (!ParseAccount(line, &sawPlaintext, list, length)) {
                 valid = 0;
             }
         } else if (!sawPlaintext) {
@@ -579,7 +583,7 @@ static loadStatus_t Load(char *loadedPath, size_t loadedPathSize, char *fallback
     }
     SV_AdminWipe(line, sizeof(line));
     if (!valid || ferror(file)) {
-        count = 0;
+        *length = 0;
         fclose(file);
         return sawPlaintext ? LOAD_PLAINTEXT : LOAD_ERROR;
     }
@@ -587,7 +591,12 @@ static loadStatus_t Load(char *loadedPath, size_t loadedPathSize, char *fallback
     return LOAD_OK;
 }
 
-static int Save(char *savedPath, size_t savedPathSize)
+static loadStatus_t Load(char *loadedPath, size_t loadedPathSize, char *fallbackPath, size_t fallbackPathSize)
+{
+    return ReadAccounts(accounts, &count, loadedPath, loadedPathSize, fallbackPath, fallbackPathSize);
+}
+
+static int Save(const account_t *list, int length, char *savedPath, size_t savedPathSize)
 {
     char path[MAX_OSPATH];
     char temp[MAX_OSPATH];
@@ -627,8 +636,8 @@ static int Save(char *savedPath, size_t savedPathSize)
         return 0;
     }
 #endif
-    for (int i = 0; i < count; ++i) {
-        const account_t *a = &accounts[i];
+    for (int i = 0; i < length; ++i) {
+        const account_t *a = &list[i];
         fprintf(file, "login=%s hash=pbkdf2_sha256:%d:", a->login, a->rounds);
         for (size_t j = 0; j < sizeof(a->salt); ++j) {
             fprintf(file, "%02x", a->salt[j]);
@@ -730,68 +739,140 @@ static void List(void)
     Com_Printf("%d server admin accounts.\n", count);
 }
 
-static void Edit(void)
+static void EditError(client_t *cl, const char *message)
 {
-    int add = !Q_stricmp(Cmd_Argv(0), "sv_admin_add");
-    int rights = Number(Cmd_Argv(3), ACCESSLEVEL_MAX);
-    const char *password = Cmd_Argv(2);
-    char login[32];
-    if (Cmd_Argc() != (add ? 4 : 2) || !ValidLogin(Cmd_Argv(1))
-        || (add && (rights <= 0 || !*password || strlen(password) > 128))) {
-        Com_Printf("Usage: sv_admin_add <login> <password> <access> or sv_admin_del <login>\n");
-        return;
+    Com_Printf("%s\n", message);
+    if (cl) {
+        Reply(cl, message);
     }
-    strcpy(login, Cmd_Argv(1));
-    account_t entry = {0};
-    if (add) {
-        if (!Sys_RandomBytes(entry.salt, sizeof(entry.salt))) {
-            Com_Printf("Could not generate an admin salt.\n");
-            return;
-        }
-        adminHash_t job;
-        strcpy(entry.login, login);
-        entry.rights = rights;
-        entry.rounds = ADMIN_ROUNDS;
-        SV_AdminHashStart(&job, password, entry.salt, sizeof(entry.salt), entry.rounds);
-        SV_AdminWipe(Cmd_Argv(2), strlen(password));
-        SV_AdminWipe(Cmd_Cmd(), strlen(Cmd_Cmd()));
-        SV_AdminHashStep(&job, job.remaining);
-        memcpy(entry.digest, job.digest, sizeof(entry.digest));
-        SV_AdminWipe(&job, sizeof(job));
-    }
+}
 
-    char loadedPath[MAX_OSPATH];
-    char savePath[MAX_OSPATH];
+static void ReplaceAccounts(const account_t *list, int length)
+{
     RevokeAll();
-    loadStatus_t status = Load(loadedPath, sizeof(loadedPath), NULL, 0);
+    memcpy(accounts, list, length * sizeof(*list));
+    count = length;
+}
+
+static void CommitEdit(client_t *cl, const account_t *entry, int add)
+{
+    char         loadedPath[MAX_OSPATH];
+    char         savePath[MAX_OSPATH];
+    account_t    list[ADMIN_CAPACITY];
+    int          length;
+    loadStatus_t status = ReadAccounts(list, &length, loadedPath, sizeof(loadedPath), NULL, 0);
+    // Sessions point into accounts. Revoke them before replacing a changed
+    // table, but leave them alone when an edit to an unchanged file fails.
+    if (length != count || memcmp(list, accounts, length * sizeof(*list))) {
+        ReplaceAccounts(list, length);
+    }
     if (status == LOAD_PLAINTEXT) {
-        Com_Printf("Cannot edit plaintext admin file '%s'. Run 'sv_admin_import %s' first.\n", loadedPath, adminFile->string);
+        Com_Printf(
+            "Cannot edit plaintext admin file '%s'. Run 'sv_admin_import %s' first.\n", loadedPath, adminFile->string
+        );
+        if (cl) {
+            Reply(cl, "Cannot edit a plaintext admin file. Import it from the server console first.");
+        }
         return;
     }
     if (status != LOAD_OK && status != LOAD_MISSING) {
-        Com_Printf("Cannot edit invalid or unreadable admin file.\n");
+        EditError(cl, "Cannot edit invalid or unreadable admin file.");
         return;
     }
-    account_t *existing = FindAccount(login);
+    if (cl && !sessions[cl - svs.clients].account) {
+        Reply(cl, "Admin accounts changed. Log in again with ad_login.");
+        return;
+    }
+    account_t *existing = FindAccountIn(list, length, entry->login);
     if (add) {
-        if (existing || count == ADMIN_CAPACITY) {
-            Com_Printf("Account already exists or admin file full.\n");
+        if (existing) {
+            EditError(cl, "Cannot create admin account. The account already exists.");
             return;
         }
-        accounts[count++] = entry;
+        if (length == ADMIN_CAPACITY) {
+            EditError(cl, "Cannot create admin account. The admin file is full.");
+            return;
+        }
+        list[length++] = *entry;
     } else {
         if (!existing) {
-            Com_Printf("Unknown admin account.\n");
+            EditError(cl, "Unknown admin account.");
             return;
         }
-        *existing = accounts[--count];
+        *existing = list[--length];
     }
-    if (!Save(savePath, sizeof(savePath))) {
-        Load(NULL, 0, NULL, 0);
-        Com_Printf("Failed to save admin file.\n");
+    if (!Save(list, length, savePath, sizeof(savePath))) {
+        EditError(cl, "Failed to save admin file.");
         return;
     }
-    Com_Printf("Admin account %s %s (%s).\n", login, add ? "added" : "deleted", savePath);
+    ReplaceAccounts(list, length);
+    const char *action = add ? "added" : "deleted";
+    Com_Printf("Admin account %s %s (%s).\n", entry->login, action, savePath);
+    if (cl) {
+        char message[128];
+        snprintf(message, sizeof(message), "Admin account %s %s. Log in again with ad_login.", entry->login, action);
+        Reply(cl, message);
+    }
+}
+
+// Use the original tokens so quoted logins and passwords survive ad_rcon.
+static void EditAccount(client_t *cl)
+{
+    int       first = cl ? 1 : 0;
+    int       add   = !Q_stricmp(Cmd_Argv(first), "sv_admin_add");
+    account_t entry = {0};
+    entry.rights    = Number(Cmd_Argv(first + 3), ACCESSLEVEL_MAX);
+    char *password  = Cmd_Argv(first + 2);
+    if (Cmd_Argc() != first + (add ? 4 : 2) || !ValidLogin(Cmd_Argv(first + 1))
+        || (add && (entry.rights <= 0 || !*password || strlen(password) > 128))) {
+        EditError(cl, "Usage: sv_admin_add <login> <password> <access> or sv_admin_del <login>");
+        return;
+    }
+    strcpy(entry.login, Cmd_Argv(first + 1));
+    if (add) {
+        session_t *session = cl ? &sessions[cl - svs.clients] : NULL;
+        if (session && session->job.remaining) {
+            Reply(cl, "An admin account is already being created.");
+            return;
+        }
+        if (!Sys_RandomBytes(entry.salt, sizeof(entry.salt))) {
+            EditError(cl, "Could not generate an admin salt.");
+            return;
+        }
+        entry.rounds = ADMIN_ROUNDS;
+        adminHash_t  localJob;
+        adminHash_t *job = session ? &session->job : &localJob;
+        SV_AdminHashStart(job, password, entry.salt, sizeof(entry.salt), entry.rounds);
+        SV_AdminWipe(password, strlen(password));
+        SV_AdminWipe(Cmd_Cmd(), strlen(Cmd_Cmd()));
+        if (session) {
+            // Share the login hash budget. Never queue plaintext or block packet processing.
+            session->adding = entry;
+            Reply(cl, "Creating admin account.");
+            return;
+        }
+        SV_AdminHashStep(job, job->remaining);
+        memcpy(entry.digest, job->digest, sizeof(entry.digest));
+        SV_AdminWipe(job, sizeof(*job));
+    }
+    CommitEdit(cl, &entry, add);
+}
+
+static void WipeAddArguments(int first)
+{
+    for (int i = first + 2; i < Cmd_Argc(); ++i) {
+        SV_AdminWipe(Cmd_Argv(i), strlen(Cmd_Argv(i)));
+    }
+    SV_AdminWipe(Cmd_Cmd(), strlen(Cmd_Cmd()));
+}
+
+static void Edit(void)
+{
+    int add = !Q_stricmp(Cmd_Argv(0), "sv_admin_add");
+    EditAccount(NULL);
+    if (add) {
+        WipeAddArguments(0);
+    }
 }
 
 static int ParseImportLine(char *line, account_t *list, int *listCount, const char **reason)
@@ -1054,7 +1135,7 @@ static void Import(void)
             ++added;
         }
     }
-    if (!Save(savePath, sizeof(savePath))) {
+    if (!Save(accounts, count, savePath, sizeof(savePath))) {
         Load(NULL, 0, NULL, 0);
         Com_Printf("Failed to save imported admin accounts.\n");
         return;
@@ -1134,9 +1215,8 @@ static void Login(client_t *cl)
     Reply(cl, "Checking credentials.");
 }
 
-// Keep the last batch for SV_AdminFrame. Only the normal server frame may
-// grant rights, call game code or send replies. Reset and reload still cancel
-// verification by wiping the same per-client job.
+// The idle loop only advances hashes. Leave the final batch to SV_AdminFrame
+// so logout, disconnect or reload can still cancel a login or account creation.
 #define ADMIN_BATCH 256
 
 int SV_AdminIdle(int availableMsec)
@@ -1183,6 +1263,14 @@ void SV_AdminFrame(void)
         } while (session->job.remaining && (unsigned)Sys_Milliseconds() - start < 4);
 
         if (!session->job.remaining) {
+            if (session->adding.login[0]) {
+                account_t entry = session->adding;
+                memcpy(entry.digest, session->job.digest, sizeof(entry.digest));
+                SV_AdminWipe(&session->adding, sizeof(session->adding));
+                SV_AdminWipe(&session->job, sizeof(session->job));
+                CommitEdit(cl, &entry, 1);
+                return;
+            }
             account_t *a = session->pending;
             int match = SV_AdminDigestEqual(session->job.digest, a ? a->digest : accounts[0].digest);
             session->pending = NULL;
@@ -1258,7 +1346,7 @@ static int BlockChat(client_t *cl)
 typedef enum {
     PROTECT, UNPROTECT, PROTECTED, MAP, RESTART, GAMETYPE, FRAGS, TIME_LIMIT,
     KICK_NAME, KICK_ID, BAN_IP, BAN_ID, BAN_NAME, LIST_IPS, LIST_NAMES,
-    UNBAN_IP, UNBAN_NAME, FILTER_ADD, FILTER_REMOVE, FILTER_LIST, MUTE, ADMINS, RCON
+    UNBAN_IP, UNBAN_NAME, FILTER_ADD, FILTER_REMOVE, FILTER_LIST, MUTE, ADMINS, PLAYER_STATUS, RCON
 } action_t;
 
 typedef struct {
@@ -1295,6 +1383,7 @@ static const permission_t permissions[] = {
     {"ad_listchatfilter", ACCESSLEVEL_CHATFILTER, FILTER_LIST, 0, 1},
     {"ad_dischat", ACCESSLEVEL_CHATFILTER, MUTE, 1, 1},
     {"ad_listadmins", ACCESSLEVEL_LISTADMINS, ADMINS, 0, 1},
+    {"ad_status", ACCESSLEVEL_MAX, PLAYER_STATUS, 0, 1},
     {"ad_rcon", ACCESSLEVEL_RCON, RCON, 1, MAX_STRING_TOKENS}
 };
 
@@ -1404,16 +1493,34 @@ static int ListPage(client_t *cl, action_t action)
     if (page < 1) {
         return 0;
     }
-    int size = action == LIST_IPS ? serverBansCount : action == ADMINS ? svs.iNumClients : ADMIN_CAPACITY;
-    char text[768] = "";
-    int seen = 0;
+    int size = action == LIST_IPS ? serverBansCount : ADMIN_CAPACITY;
+    if (action == ADMINS || action == PLAYER_STATUS) {
+        size = svs.iNumClients;
+    }
+    int perPage = action == PLAYER_STATUS ? 8 : 10;
+    // Only operators who can already run console status may see addresses.
+    int  showAddress = action == PLAYER_STATUS && (sessions[cl - svs.clients].account->rights & ACCESSLEVEL_RCON);
+    char text[960]   = "";
+    int  seen        = 0;
     for (int i = 0; i < size; ++i) {
-        char item[80];
+        char item[112];
         if (action == LIST_IPS) {
             if (serverBans[i].isexception) {
                 continue;
             }
             snprintf(item, sizeof(item), "%s/%d", NET_AdrToString(serverBans[i].ip), serverBans[i].subnet);
+        } else if (action == PLAYER_STATUS) {
+            const client_t *player = &svs.clients[i];
+            if (player->state < CS_CONNECTED) {
+                continue;
+            }
+            char name[MAX_NAME_LENGTH];
+            Com_SanitizeName(player->name, name, sizeof(name));
+            snprintf(item, sizeof(item), "#%d %s (ping %d)", i, name, player->ping);
+            if (showAddress) {
+                Q_strcat(item, sizeof(item), " ");
+                Q_strcat(item, sizeof(item), NET_AdrToString(player->netchan.remoteAddress));
+            }
         } else if (action == ADMINS) {
             if (!sessions[i].account) {
                 continue;
@@ -1426,10 +1533,17 @@ static int ListPage(client_t *cl, action_t action)
             }
             strcpy(item, rule->name);
         }
-        if (seen++ / 10 == page - 1) {
-            Q_strcat(text, sizeof(text), *text ? ", " : "");
+        if (seen++ / perPage == page - 1) {
+            if (*text) {
+                Q_strcat(text, sizeof(text), action == PLAYER_STATUS ? "\n" : ", ");
+            }
             Q_strcat(text, sizeof(text), item);
         }
+    }
+    if (action == PLAYER_STATUS && seen > page * perPage) {
+        char more[48];
+        snprintf(more, sizeof(more), "\nMore players: ad_status %d", page + 1);
+        Q_strcat(text, sizeof(text), more);
     }
     Reply(cl, *text ? text : "No entries on this page.");
     return 1;
@@ -1486,7 +1600,7 @@ static int Dispatch(client_t *cl, action_t action)
     char command[MAX_STRING_CHARS];
 
     switch (action) {
-    case PROTECTED: case LIST_IPS: case LIST_NAMES: case FILTER_LIST: case ADMINS:
+    case PROTECTED: case LIST_IPS: case LIST_NAMES: case FILTER_LIST: case ADMINS: case PLAYER_STATUS:
         return ListPage(cl, action);
     case PROTECT: case UNPROTECT: case BAN_NAME: case UNBAN_NAME: case FILTER_ADD: case FILTER_REMOVE:
         return ChangeRule(cl, action, arg);
@@ -1532,6 +1646,10 @@ static int Dispatch(client_t *cl, action_t action)
         Reply(cl, session->muted ? "Chat disabled." : "Chat enabled.");
         return 1;
     case RCON:
+        if (!Q_stricmp(arg, "sv_admin_add") || !Q_stricmp(arg, "sv_admin_del")) {
+            EditAccount(cl);
+            return 1;
+        }
         // Only this scope can supply an arbitrary operator command. Execute
         // after packet processing, as a map change can invalidate cl.
         if (strlen(Cmd_ArgsFrom(1)) + 2 > sizeof(command)) {
@@ -1580,11 +1698,14 @@ int SV_AdminClientCommand(client_t *cl, int clientOK)
         SV_AdminWipe(Cmd_Cmd(), strlen(Cmd_Cmd()));
         return 1;
     }
-    if (!active) {
-        return 1;
-    }
-    if (!count) {
-        Reply(cl, "Admin system is disabled (no admin accounts loaded).");
+    int add = !Q_stricmp(cmd, "ad_rcon") && !Q_stricmp(Cmd_Argv(1), "sv_admin_add");
+    if (!active || !count) {
+        if (active) {
+            Reply(cl, "Admin system is disabled (no admin accounts loaded).");
+        }
+        if (add) {
+            WipeAddArguments(1);
+        }
         return 1;
     }
     if (!Q_stricmp(cmd, "ad_logout") && Cmd_Argc() == 1) {
@@ -1605,6 +1726,9 @@ int SV_AdminClientCommand(client_t *cl, int clientOK)
         } else if (!SafeArgs(p) || !Dispatch(cl, p->action)) {
             Reply(cl, "Invalid arguments or unavailable target.");
         }
+    }
+    if (add) {
+        WipeAddArguments(1);
     }
     return 1;
 }
