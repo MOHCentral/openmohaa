@@ -15,6 +15,8 @@ FIRST_MAP_SCRIPT = """main:
     local.status = registercmd "m2_once" first_handler
     println "M2_STATUS " local.status
     registercmd "m2_once" second_handler
+    local.replaced = registercmd "m2_once" NIL
+    println "M2_NIL " local.replaced
     registercmd "m2_other" other_handler
 end
 
@@ -103,6 +105,7 @@ def run(server: Path, game: Path, data: Path) -> None:
 
             try:
                 expect(r"M2_STATUS\s+1", 90)
+                expect(r"M2_NIL\s+0")
                 expect("Server Initialization Complete", 45)
                 send("m2_once alpha beta")
                 expect(r"M2_SECOND\s+alpha\s+beta")

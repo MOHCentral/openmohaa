@@ -458,6 +458,18 @@ Event EV_ScriptThread_GetEntByEntnum // Added in 2.30
      "Gets the specified entity",
      EV_RETURN
 );
+// Keep these events together after the existing item and player events.
+// Savegames reference the numeric IDs assigned during registration.
+Event EV_Entity_GetMapEntityNum
+(
+    "mapentitynum",
+    EV_DEFAULT,
+    NULL,
+    NULL,
+    "The entity's index in the BSP entity list, or -1 for a runtime entity.",
+    EV_GETTER,
+    Event::RegistrationOrder::Append
+);
 Event EV_ScriptThread_GetMapEntity
 (
     "getmapentity",
@@ -465,7 +477,8 @@ Event EV_ScriptThread_GetMapEntity
     "i",
     "map_entity_number",
     "Gets an entity by its zero-based position in the BSP entity list, independent of client and bot slots.",
-    EV_RETURN
+    EV_RETURN,
+    Event::RegistrationOrder::Append
 );
 Event EV_ScriptThread_RemoveEnt
 (
@@ -481,7 +494,9 @@ Event EV_ScriptThread_RemoveMapEntity
     EV_CHEAT,
     "i",
     "map_entity_number",
-    "Removes an entity by its zero-based position in the BSP entity list. Does not remove runtime entities."
+    "Removes an entity by its zero-based position in the BSP entity list. Does not remove runtime entities.",
+    EV_NORMAL,
+    Event::RegistrationOrder::Append
 );
 // Changed in OPM
 //  Allow including/excluding sub-classes
@@ -2022,6 +2037,7 @@ Event EV_ScriptThread_TypeOf
     "Returns the type of variable",
     EV_RETURN
 );
+// Savegames store event IDs. Append these after the existing player and map events.
 Event EV_ScriptThread_Md5File
 (
     "md5file",
@@ -2029,7 +2045,38 @@ Event EV_ScriptThread_Md5File
     "s",
     "filename",
     "Returns the MD5 checksum of a game-relative file.",
-    EV_RETURN
+    EV_RETURN,
+    Event::RegistrationOrder::Append
+);
+Event EV_Player_Keypress
+(
+    "keyp",
+    EV_CONSOLE,
+    "S",
+    "key",
+    "Send a key ID to subscribed scripts.",
+    EV_NORMAL,
+    Event::RegistrationOrder::Append
+);
+Event EV_Player_ServerCommand
+(
+    "scmd",
+    EV_CONSOLE,
+    "sS",
+    "command arguments",
+    "Send a command and its arguments to subscribed scripts.",
+    EV_NORMAL,
+    Event::RegistrationOrder::Append
+);
+Event EV_Player_AllowedMaps
+(
+    "allowedmaps",
+    EV_CONSOLE,
+    "I",
+    "page",
+    "List maps allowed for text votes",
+    EV_NORMAL,
+    Event::RegistrationOrder::Append
 );
 Event EV_ScriptThread_Md5String
 (
@@ -4630,8 +4677,12 @@ void ScriptThread::AddObjective(int index, int status, str text, Vector location
 
 void ScriptThread::SetCurrentObjective(int iObjective, int iTeam)
 {
-    // An explicit script selection supersedes a live TOWObjective for that team.
-    g_TOWObjectiveMan.ClearCurrentObjective(iObjective == -1 ? TEAM_NONE : iTeam);
+    // Global selections write only the global location. Reset clears all three.
+    if (iObjective == -1) {
+        g_TOWObjectiveMan.ClearCurrentObjective(TEAM_NONE);
+    } else if (iTeam != TEAM_NONE) {
+        g_TOWObjectiveMan.ClearCurrentObjective(iTeam);
+    }
     gi.setConfigstring(CS_CURRENT_OBJECTIVE, va("%i", iObjective));
 
     if (iObjective == -1) {
@@ -4904,6 +4955,10 @@ void ScriptThread::EventRegisterCommand(Event *ev)
     ScriptThreadLabel scriptLabel;
 
     scriptLabel.SetThread(ev->GetValue(2));
+    if (!scriptLabel.IsSet()) {
+        ev->AddInteger(0);
+        return;
+    }
 
     name.tolower();
     m_scriptCmds.addKeyValue(name) = scriptLabel;

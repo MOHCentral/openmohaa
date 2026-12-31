@@ -32,8 +32,3 @@ inline float PlayerDamageFlashScale(const char *value)
 
     return scale < 0.0f ? 0.0f : (scale > 1.0f ? 1.0f : scale);
 }
-
-inline float PlayerDamageFlashAlpha(float environmentAlpha, float damageAlpha, float scale)
-{
-    return environmentAlpha + (1.0f - environmentAlpha) * damageAlpha * scale;
-}
