@@ -8,10 +8,12 @@ include(utils/arch)
 
 #enable_language(ASM_MASM)
 
-set(ASM_SOURCES
-    ${SOURCE_DIR}/asm/snapvector.asm
-    ${SOURCE_DIR}/asm/ftola.asm
-)
+if(ARCH MATCHES "x86" OR ARCH MATCHES "x86_64")
+    set(ASM_SOURCES
+        ${SOURCE_DIR}/asm/snapvector.asm
+        ${SOURCE_DIR}/asm/ftola.asm
+    )
+endif()
 
 if(ARCH MATCHES "x86_64")
     list(APPEND ASM_SOURCES ${SOURCE_DIR}/asm/vm_x86_64.asm)
@@ -48,7 +50,6 @@ add_compile_definitions(_WINSOCK_DEPRECATED_NO_WARNINGS)
 #
 # Microsoft compiler specific parameters
 #
-add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 add_compile_definitions(_CRT_NONSTDC_NO_DEPRECATE)
 
 # Treat no return type as error

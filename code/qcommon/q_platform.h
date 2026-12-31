@@ -155,6 +155,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #if defined( _M_IX86 ) || defined( __i386__ )
 #define ARCH_STRING "x86"
+#elif defined(__arm__) || defined(_M_ARM)
+#define ARCH_STRING "arm"
 #endif
 
 #define Q3_LITTLE_ENDIAN
