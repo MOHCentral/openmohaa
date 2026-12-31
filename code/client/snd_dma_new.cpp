@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "snd_local.h"
 #include "snd_openal_new.h"
+#include "snd_dialog_gain.h"
 #include "client.h"
 #include "cl_ui.h"
 
@@ -510,9 +511,7 @@ void S_StartSound(
         return;
     }
 
-    if (entnum && (entchannel == CHAN_DIALOG || entchannel == CHAN_DIALOG_SECONDARY) && s_dialogscale->value > 0) {
-        volume *= s_dialogscale->value;
-    }
+    volume = S_ScaledDialogVolume(entchannel, volume, s_dialogscale->value);
 
     S_Driver_StartSound(origin, entnum, entchannel, sfxHandle, volume, min_dist, pitch, maxDist, streamed);
 }
