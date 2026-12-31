@@ -1,4 +1,4 @@
-#include "sys_local.h"
+#include "sys_signals.h"
 
 #include <fcntl.h>
 #include <io.h>
@@ -51,7 +51,11 @@ void Com_Quit_f(void)
 {
     CHECK(GetCurrentThreadId() == mainThread);
     CHECK(quitTokenized);
+    // Profiling final packets can re-enter the event loop before Sys_Exit.
+    CHECK(CON_Input() == NULL);
     CON_Shutdown();
+    CHECK(!CON_HasCtrlHandler());
+    CHECK(signal(SIGINT, SIG_DFL) != Sys_SigHandler);
 
     if (GetFileType(input) == FILE_TYPE_PIPE) {
         DWORD written;
@@ -190,6 +194,8 @@ static void RunChild(const char *test)
         TestMissingHandles();
     }
 
+    CHECK(CON_HasCtrlHandler());
+    Sys_InitSignalHandlers();
     controlEventSent = qtrue;
     if (!GenerateConsoleCtrlEvent(event, 0)) {
         ExitProcess(CONTROL_EVENT_ERROR + GetLastError());

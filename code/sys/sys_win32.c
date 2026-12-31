@@ -735,7 +735,8 @@ void Sys_Sleep( int msec )
 
 #ifdef DEDICATED
 	if( msec < 0 )
-		WaitForSingleObject( GetStdHandle( STD_INPUT_HANDLE ), INFINITE );
+		// Ctrl events set a flag without necessarily making stdin readable.
+		WaitForSingleObject( GetStdHandle( STD_INPUT_HANDLE ), 100 );
 	else
 		WaitForSingleObject( GetStdHandle( STD_INPUT_HANDLE ), msec );
 #else
