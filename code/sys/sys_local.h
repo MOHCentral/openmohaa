@@ -45,6 +45,9 @@ extern "C" {
 #endif
 
 // Console
+#ifdef _WIN32
+qboolean CON_HasCtrlHandler( void );
+#endif
 void CON_Shutdown( void );
 void CON_Init( void );
 char *CON_Input( void );
