@@ -66,6 +66,9 @@ ScriptDelegate Player::scriptDelegate_disconnecting("player_disconnecting", "The
 ScriptDelegate Player::scriptDelegate_spawned("player_spawned", "The player has spawned");
 ScriptDelegate Player::scriptDelegate_damage("player_damaged", "The player got hit");
 ScriptDelegate Player::scriptDelegate_kill("player_killed", "The player got killed");
+ScriptDelegate Player::scriptDelegate_keypress("player_keypress", "Player and key ID sent with keyp");
+ScriptDelegate Player::scriptDelegate_serverCommand("player_servercommand", "Player, command and arguments sent with scmd");
+ScriptDelegate Player::scriptDelegate_changeTeam("player_changeTeam", "Player and new dmteam name");
 ScriptDelegate Player::scriptDelegate_textMessage("player_textMessage", "The player just sent a text message");
 
 //
@@ -1142,6 +1145,8 @@ Event EV_Player_StuffText
     "Stuffs text to the player's console",
     EV_NORMAL
 );
+extern Event EV_Player_Keypress;
+extern Event EV_Player_ServerCommand;
 Event EV_Player_DMMessage
 (
     "dmmessage",
@@ -1924,6 +1929,8 @@ CLASS_DECLARATION(Sentient, Player, "player") {
     {&EV_Player_ObjectiveCount,           &Player::SetObjectiveCount            },
     {&EV_Player_Stats,                    &Player::Stats                        },
     {&EV_Player_StuffText,                &Player::EventStuffText               },
+    {&EV_Player_Keypress,                 &Player::EventKeypress                },
+    {&EV_Player_ServerCommand,            &Player::EventServerCommand           },
     {&EV_Player_DMMessage,                &Player::EventDMMessage               },
     {&EV_Player_IPrint,                   &Player::EventIPrint                  },
     {&EV_SetViewangles,                   &Player::SetViewangles                },
@@ -9820,10 +9827,21 @@ teamtype_t Player::GetTeam() const
 
 void Player::SetTeam(teamtype_t team)
 {
-    dmManager.JoinTeam(this, team);
+    const teamtype_t previous = dm_team;
+    const bool       joined   = dmManager.JoinTeam(this, team);
 
     if (dm_team == TEAM_SPECTATOR) {
         Spectator();
+    }
+
+    // JoinTeam temporarily clears the old team. Report only the final assignment.
+    if (joined && previous != dm_team
+        && (scriptDelegate_changeTeam.HasListeners() || scriptedEvents[SE_CHANGETEAM].IsRegistered())) {
+        Event *event = new Event;
+        event->AddEntity(this);
+        EventGetDMTeam(event);
+        scriptDelegate_changeTeam.Trigger(this, *event);
+        scriptedEvents[SE_CHANGETEAM].Trigger(event);
     }
 }
 
