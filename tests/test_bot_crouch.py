@@ -16,7 +16,7 @@ MAP = "dm/mohdm1"
 FIXTURE = Path(__file__).with_name("bot_crouch.scr")
 
 
-def run_fixture(server, game, data, root):
+def run_fixture(server, game, data, root, recovery):
     home = root / "home"
     main = root / "main"
     home.mkdir()
@@ -45,6 +45,8 @@ def run_fixture(server, game, data, root):
         "sv_maxbots": 1,
         "sv_numbots": 1,
     }
+    if recovery:
+        settings["g_bot_recovery"] = 1
     command = [executable]
     for key, value in settings.items():
         command.extend(("+set", key, str(value)))
@@ -136,8 +138,9 @@ if __name__ == "__main__":
     parser.add_argument("--server", required=True, type=Path)
     parser.add_argument("--game", required=True, type=Path)
     parser.add_argument("--data", required=True, type=Path, help="stock game directory containing main")
+    parser.add_argument("--recovery", action="store_true", help="enable stall recovery during the crouch test")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="openmohaa-bot-crouch-") as temp:
-        result = run_fixture(args.server, args.game, args.data, Path(temp))
+        result = run_fixture(args.server, args.game, args.data, Path(temp), args.recovery)
     verify(result)
     print("PASS bot crouch default, clearance, traversal, return to standing and jumping")

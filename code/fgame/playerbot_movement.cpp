@@ -175,13 +175,15 @@ void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
     if (recoverStalls) {
         if (!m_pPath->GetNodeCount()) {
             ClearMove();
-            botcmd.upmove = 0;
-            return;
+            recoveryMove = RecoveryMove::Wait;
+        } else {
+            recoveryMove = UpdateStallRecovery(vDelta);
         }
 
-        recoveryMove = UpdateStallRecovery(vDelta);
         if (recoveryMove == RecoveryMove::Wait) {
+            // Stopping a path must still let the bot stand when the ceiling clears.
             botcmd.upmove = 0;
+            CheckCrouch(botcmd, wasCrouchPressed);
             return;
         }
     } else if (level.inttime >= m_iCheckPathTime + 1000 && m_iTempAwayState != 2) {
