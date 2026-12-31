@@ -23,8 +23,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
 #include "sys_local.h"
+#include "con_stream.h"
 #include "../qcommon/admin_credentials.h"
 #include "windows.h"
+#include <stdio.h>
 
 #define QCONSOLE_HISTORY 32
 
@@ -53,6 +55,8 @@ static qboolean qconsole_hin_valid = qfalse;
 static qboolean qconsole_hout_valid = qfalse;
 static qboolean qconsole_orig_cursorinfo_valid = qfalse;
 static qboolean qconsole_attrib_valid = qfalse;
+static DWORD qconsole_stdin_type;
+static conStream_t qconsole_stream;
 static qboolean qconsole_ctrl_handler_installed = qfalse;
 
 enum { CON_RUNNING, CON_QUIT_PENDING, CON_QUITTING };
@@ -326,6 +330,9 @@ CON_Shutdown
 */
 void CON_Shutdown( void )
 {
+	qconsole_stdin_type = FILE_TYPE_UNKNOWN;
+	memset( &qconsole_stream, 0, sizeof( qconsole_stream ) );
+
 	if( qconsole_ctrl_handler_installed )
 	{
 		SetConsoleCtrlHandler( CON_CtrlHandler, FALSE );
@@ -374,6 +381,9 @@ void CON_Init( void )
 	qconsole_orig_cursorinfo_valid = qfalse;
 	qconsole_attrib_valid = qfalse;
 
+	qconsole_stdin_type = FILE_TYPE_UNKNOWN;
+	memset( &qconsole_stream, 0, sizeof( qconsole_stream ) );
+
 	// initialize history
 	for( i = 0; i < QCONSOLE_HISTORY; i++ )
 		qconsole_history[ i ][ 0 ] = '\0';
@@ -394,6 +404,10 @@ void CON_Init( void )
 
 		FlushConsoleInputBuffer( qconsole_hin );
 	}
+	else if( CON_IsValidHandle( qconsole_hin ) )
+	{
+		qconsole_stdin_type = GetFileType( qconsole_hin );
+	}
 
 	qconsole_hout = GetStdHandle( STD_OUTPUT_HANDLE );
 	if( CON_IsValidHandle( qconsole_hout ) &&
@@ -412,6 +426,28 @@ void CON_Init( void )
 		// set text color to white
 		SetConsoleTextAttribute( qconsole_hout, CON_ColorCharToAttrib( COLOR_WHITE ) );
 	}
+}
+
+static int CON_ReadStdin( char *buffer, int size )
+{
+	DWORD count = 0;
+
+	if( qconsole_stdin_type == FILE_TYPE_PIPE )
+	{
+		DWORD available;
+		if( !PeekNamedPipe( qconsole_hin, NULL, 0, NULL, &available, NULL ) )
+			return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+		if( !available )
+			return -1;
+		if( available < (DWORD)size )
+			size = (int)available;
+	}
+	else if( qconsole_stdin_type != FILE_TYPE_DISK )
+		return 0;
+
+	if( !ReadFile( qconsole_hin, buffer, size, &count, NULL ) )
+		return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+	return (int)count;
 }
 
 /*
@@ -439,7 +475,7 @@ char *CON_Input( void )
 	}
 
 	if( !qconsole_hin_valid )
-		return NULL;
+		return CON_StreamInput( &qconsole_stream, CON_ReadStdin );
 
 	if( !GetNumberOfConsoleInputEvents( qconsole_hin, &events ) )
 		return NULL;
@@ -646,6 +682,9 @@ void CON_WindowsColorPrint( const char *msg )
 		buffer[ length ] = '\0';
 		fputs( buffer, stderr );
 	}
+
+	if( !qconsole_hout_valid )
+		fflush( stderr );
 }
 
 /*

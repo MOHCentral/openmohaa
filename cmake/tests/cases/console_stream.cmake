@@ -1,0 +1,5 @@
+add_executable(test_console_stream ${CMAKE_SOURCE_DIR}/tests/test_console_stream.c)
+target_include_directories(test_console_stream PRIVATE ${SOURCE_DIR})
+target_compile_definitions(test_console_stream PRIVATE DEDICATED)
+add_test(NAME test_console_stream COMMAND test_console_stream)
+set_tests_properties(test_console_stream PROPERTIES TIMEOUT 10)

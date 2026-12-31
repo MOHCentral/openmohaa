@@ -2330,6 +2330,13 @@ void Com_Frame( void ) {
         else
             timeVal = Com_TimeVal(minMsec);
 
+        // Use spare dedicated-server time without sleeping past the next
+        // frame or queued packet. Poll sockets and recompute both deadlines.
+        if (com_dedicated->integer && com_sv_running->integer && SV_AdminIdle(timeVal)) {
+            NET_Sleep(0);
+            continue;
+        }
+
         if (com_busyWait->integer || timeVal < 1)
             NET_Sleep(0);
 #ifdef DEDICATED

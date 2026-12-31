@@ -124,14 +124,45 @@ static void TestConsoleInput(void)
     CHECK(GetConsoleScreenBufferInfo(output, &info) && info.wAttributes != originalAttributes);
 }
 
+static void TestDiskInput(void)
+{
+    static const char commands[] = "status\r\n\nfinal";
+    wchar_t path[MAX_PATH], name[MAX_PATH];
+    HANDLE saved = GetStdHandle(STD_INPUT_HANDLE);
+    HANDLE file;
+    DWORD count = GetTempPathW(ARRAY_LEN(path), path);
+    char *result;
+
+    CHECK(count > 0 && count < ARRAY_LEN(path));
+    CHECK(GetTempFileNameW(path, L"omh", 0, name));
+    file = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, TRUNCATE_EXISTING,
+                       FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    CHECK(WriteFile(file, commands, sizeof(commands) - 1, &count, NULL) && count == sizeof(commands) - 1);
+    CHECK(SetFilePointer(file, 0, NULL, FILE_BEGIN) == 0);
+    CHECK(SetStdHandle(STD_INPUT_HANDLE, file));
+    CON_Init();
+    result = CON_Input();
+    CHECK(result && strcmp(result, "status") == 0);
+    result = CON_Input();
+    CHECK(result && strcmp(result, "final") == 0);
+    CHECK(CON_Input() == NULL);
+    CON_Shutdown();
+    CHECK(SetStdHandle(STD_INPUT_HANDLE, saved));
+    CHECK(CloseHandle(file));
+}
+
 static void TestRedirectedHandles(void)
 {
+    static const char commands[] = "tus\r\n\nnext\0tail\n";
+    char *result;
     static const char expected[] = "colored output\n";
     char actual[sizeof(expected) - 1];
     HANDLE stderrHandle;
     int stderrFd;
     DWORD count;
 
+    TestDiskInput();
     CHECK(CreatePipe(&input, &output, NULL, 0));
     CHECK(SetStdHandle(STD_INPUT_HANDLE, input));
     CHECK(SetStdHandle(STD_OUTPUT_HANDLE, output));
@@ -145,8 +176,17 @@ static void TestRedirectedHandles(void)
 
     CON_Init();
     CHECK(CON_Input() == NULL);
+    CHECK(WriteFile(output, "sta", 3, &count, NULL) && count == 3);
+    CHECK(CON_Input() == NULL);
+    CHECK(WriteFile(output, commands, sizeof(commands) - 1, &count, NULL) && count == sizeof(commands) - 1);
+    result = CON_Input();
+    CHECK(result && strcmp(result, "status") == 0);
+    result = CON_Input();
+    CHECK(result && strcmp(result, "next") == 0);
+    result = CON_Input();
+    CHECK(result && strcmp(result, "tail") == 0);
+    CHECK(CON_Input() == NULL);
     CON_Print("^1colored ^2output\n");
-    CHECK(fflush(stderr) == 0);
     CHECK(PeekNamedPipe(input, NULL, 0, NULL, &count, NULL) && count == sizeof(actual));
     CHECK(ReadFile(input, actual, sizeof(actual), &count, NULL) && count == sizeof(actual));
     CHECK(memcmp(actual, expected, sizeof(actual)) == 0);

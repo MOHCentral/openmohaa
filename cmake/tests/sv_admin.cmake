@@ -3,7 +3,6 @@ add_executable(test_sv_admin
     ${SOURCE_DIR}/server/sv_admin.c
     ${SOURCE_DIR}/server/sv_admin_hash.c
     ${SOURCE_DIR}/qcommon/q_shared.c
-    ${SOURCE_DIR}/qcommon/common_light.c
 )
 target_compile_features(test_sv_admin PRIVATE cxx_std_17)
 target_compile_definitions(test_sv_admin PRIVATE DEDICATED)
