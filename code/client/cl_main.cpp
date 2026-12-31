@@ -678,6 +678,22 @@ static void CL_WalkDemoExt(char *arg, char *name, int *demofile)
 }
 
 /*
+==================
+CL_CompleteDemoName
+==================
+*/
+static void CL_CompleteDemoName( const char *args, int argNum )
+{
+	if( argNum == 2 )
+	{
+		char demoFilter[ 16 ];
+
+		Com_sprintf( demoFilter, sizeof(demoFilter), "*.%s*", DEMOEXT );
+		Field_CompleteFilename( "demos", "", demoFilter, qfalse, qtrue );
+	}
+}
+
+/*
 ====================
 CL_PlayDemo_f
 
@@ -3846,6 +3862,7 @@ void CL_Init( void ) {
 	Cmd_AddCommand ("disconnect", CL_Disconnect_f);
 	Cmd_AddCommand ("record", CL_Record_f);
 	Cmd_AddCommand ("demo", CL_PlayDemo_f);
+	Cmd_SetCommandCompletionFunc( "demo", CL_CompleteDemoName );
 	Cmd_AddCommand ("cinematic", CL_PlayCinematic_f);
 	Cmd_AddCommand ("stoprecord", CL_StopRecord_f);
 	Cmd_AddCommand ("connect", CL_Connect_f);

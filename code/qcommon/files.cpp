@@ -2628,13 +2628,13 @@ static int FS_AddFileToList( char *name, char **list, int nfiles ) {
 
 /*
 ===============
-FS_ListFilteredFiles
+FS_ListFilteredFilesInternal
 
 Returns a uniqued list of files that match the given criteria
 from all search paths
 ===============
 */
-char **FS_ListFilteredFiles( const char *path, const char *extension, const char *filter, qboolean wantSubs, int *numfiles, qboolean allowNonPureFilesOnDisk ) {
+static char **FS_ListFilteredFilesInternal( const char *path, const char *extension, const char *filter, qboolean wantSubs, int *numfiles, qboolean stripPath, qboolean allowNonPureFilesOnDisk ) {
 	int				nfiles;
 	char			**listCopy;
 	char			*list[MAX_FOUND_FILES];
@@ -2665,7 +2665,7 @@ char **FS_ListFilteredFiles( const char *path, const char *extension, const char
 	}
 
 	pathLength = strlen( path );
-	if ( path[pathLength-1] == '\\' || path[pathLength-1] == '/' ) {
+	if ( pathLength && ( path[pathLength-1] == '\\' || path[pathLength-1] == '/' ) ) {
 		pathLength--;
 	}
 	extensionLength = strlen( extension );
@@ -2716,7 +2716,7 @@ char **FS_ListFilteredFiles( const char *path, const char *extension, const char
 					
 					zpathLen = FS_ReturnPath(name, zpath, &depth);
 
-					if ( pathLength > (zpathLen + 1) || Q_stricmpn( name, path, pathLength ) || ((!wantSubs || bDirSearch) && depth - pathDepth != 1) ) {
+					if ( pathLength > (zpathLen + 1) || Q_stricmpn( name, path, pathLength ) || (pathLength && name[pathLength] != '/' && name[pathLength] != '\\') || ((!wantSubs || bDirSearch) && depth - pathDepth != 1) ) {
 						continue;
 					}
 
@@ -2732,7 +2732,12 @@ char **FS_ListFilteredFiles( const char *path, const char *extension, const char
 						if (!Com_FilterPath( filter, zpath, qfalse ))
 							continue;
 						// unique the match
-						nfiles = FS_AddFileToList( zpath, list, nfiles );
+						if (stripPath && pathLength) {
+							nfiles = FS_AddFileToList( name + pathLength + 1, list, nfiles );
+						}
+						else {
+							nfiles = FS_AddFileToList( zpath, list, nfiles );
+						}
 					}
 					else {
 						// check for extension match
@@ -2800,6 +2805,18 @@ char **FS_ListFilteredFiles( const char *path, const char *extension, const char
 	listCopy[i] = NULL;
 
 	return listCopy;
+}
+
+/*
+===============
+FS_ListFilteredFiles
+
+Returns a uniqued list of files that match the given criteria
+from all search paths
+===============
+*/
+char **FS_ListFilteredFiles( const char *path, const char *extension, const char *filter, qboolean wantSubs, int *numfiles, qboolean allowNonPureFilesOnDisk ) {
+	return FS_ListFilteredFilesInternal( path, extension, filter, wantSubs, numfiles, qfalse, allowNonPureFilesOnDisk );
 }
 
 /*
@@ -4546,13 +4563,13 @@ void	FS_Flush( fileHandle_t f ) {
 }
 
 void	FS_FilenameCompletion( const char *dir, const char *ext,
-		qboolean stripExt, void(*callback)(const char *s), qboolean allowNonPureFilesOnDisk ) {
+		const char *filter, qboolean stripExt, void(*callback)(const char *s), qboolean allowNonPureFilesOnDisk ) {
 	char	**filenames;
 	int		nfiles;
 	int		i;
 	char	filename[ MAX_STRING_CHARS ];
 
-	filenames = FS_ListFilteredFiles( dir, ext, NULL, qfalse, &nfiles, allowNonPureFilesOnDisk );
+	filenames = FS_ListFilteredFilesInternal( dir, ext, filter, qfalse, &nfiles, qtrue, allowNonPureFilesOnDisk );
 
 	FS_SortFileList( filenames, nfiles );
 

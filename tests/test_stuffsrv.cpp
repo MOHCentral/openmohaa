@@ -94,7 +94,7 @@ int Com_Filter(const char *, const char *, int)
     return 0;
 }
 
-void Field_CompleteFilename(const char *, const char *, qboolean, qboolean) {}
+void Field_CompleteFilename(const char *, const char *, const char *, qboolean, qboolean) {}
 } // extern "C"
 
 static std::vector<std::string> g_sayMessages;

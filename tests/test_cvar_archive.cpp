@@ -53,7 +53,7 @@ qboolean CL_GameCommand(void) { return qfalse; }
 qboolean SV_GameCommand(void) { return qfalse; }
 void CL_ForwardCommandToServer(const char *) {}
 int Com_Filter(const char *, const char *, int) { return 0; }
-void Field_CompleteFilename(const char *, const char *, qboolean, qboolean) {}
+void Field_CompleteFilename(const char *, const char *, const char *, qboolean, qboolean) {}
 }
 
 static std::map<std::string, std::string> values;
