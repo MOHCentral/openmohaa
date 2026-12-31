@@ -47,9 +47,12 @@
   1999-05-03 lpd Original version.
  */
 
+/* Altered for OpenMoHAA to use an exact 32-bit type for MD5 words. */
+
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 
 /*
  * This package supports both compile-time and run-time determination of CPU
@@ -62,7 +65,7 @@
  */
 
 typedef unsigned char md5_byte_t; /* 8-bit byte */
-typedef size_t md5_word_t; /* 32-bit word */
+typedef std::uint32_t md5_word_t; /* 32-bit word */
 
 /* Define the state of the MD5 Algorithm. */
 typedef struct md5_state_s {
@@ -80,7 +83,7 @@ extern "C"
 void md5_init(md5_state_t *pms);
 
 /* Append a string to the message. */
-void md5_append(md5_state_t *pms, const md5_byte_t *data, size_t nbytes);
+void md5_append(md5_state_t *pms, const md5_byte_t *data, std::size_t nbytes);
 
 /* Finish the message and return the digest. */
 void md5_finish(md5_state_t *pms, md5_byte_t digest[16]);
