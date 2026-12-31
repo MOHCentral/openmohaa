@@ -50,12 +50,17 @@ CASES = (
 
 # Stock servers require Objective maps under obj/. Load the unmodified
 # deathmatch geometry there for this run with the same scripted team points.
+OBJECTIVE_ON_DM = dict(CASES[0], name="objective_on_dm", map="obj/mohdm6", script="maps/obj/mohdm6.scr", gametype=4)
 CASES += (
-    dict(CASES[0], name="objective_on_dm", map="obj/mohdm6", script="maps/obj/mohdm6.scr", gametype=4),
+    OBJECTIVE_ON_DM,
     dict(CASES[0], name="balanced_preferences"),
     dict(CASES[0], name="all_disabled", disabled=True),
     dict(CASES[0], name="reenabled", disabled=True, reenable=True),
 )
+
+# Simulate a mod that places team starts 32 units above a ground trace.
+# The second pair touches at the edge of the linked player bounds.
+CASES += tuple(dict(OBJECTIVE_ON_DM, name=f"crowded_{gap}", separation=gap) for gap in (0, 32))
 
 
 def vector(value):
@@ -81,6 +86,15 @@ def script_for(case):
             "    removearchivedclass PlayerAlliedDeathmatchStart",
             "    removearchivedclass PlayerAxisDeathmatchStart",
             '    println ("TEAM_SPAWN starts " + $playerstart.size)',
+        ]
+    elif "separation" in case:
+        lines += [
+            "    local.a = spawn info_player_allied",
+            "    local.a.origin = ( -724 -616 64.125 )",
+            "    local.a angle 45",
+            "    local.b = spawn info_player_axis",
+            f"    local.b.origin = ( {-724 + case['separation']} -616 64.125 )",
+            "    local.b angle 135",
         ]
     elif not case.get("disabled"):
         for team, (blocked, free) in case["points"].items():
@@ -152,7 +166,7 @@ def run_case(args, case):
         script = main / case["script"]
         script.parent.mkdir(parents=True)
         script.write_text(script_for(case))
-        if case["name"] == "objective_on_dm":
+        if case["map"] == "obj/mohdm6":
             with zipfile.ZipFile(main / "pak5.pk3") as pack:
                 script.with_suffix(".bsp").write_bytes(pack.read("maps/DM/mohdm6.bsp"))
         server = shutil.copy2(args.server, root / args.server.name)
@@ -213,15 +227,31 @@ def run_case(args, case):
         if "telefragged" in log:
             raise AssertionError(f"{case['name']}: unexpected telefrag\n{evidence}")
 
+        states = re.compile(r"TEAM_SPAWN player (allies|axis) .* spectator ([01])")
         if case.get("disabled"):
             before, marker, after = log.partition("TEAM_SPAWN enabling 76")
-            states = re.compile(r"TEAM_SPAWN player (allies|axis) .* spectator ([01])")
             if sorted(states.findall(before)) != [("allies", "1"), ("axis", "1")]:
                 raise AssertionError(f"Expected both players to wait as spectators\n{evidence}")
             if case.get("reenable"):
                 if not marker or set(states.findall(after)) != {("allies", "0"), ("axis", "0")}:
                     raise AssertionError(f"Expected both teams to return to play after enabling starts\n{evidence}")
                 spawns = team_spawns(after)
+        elif "separation" in case:
+            # Either team can spawn first. The other needs a nearby floor
+            # location while keeping its own orientation.
+            offsets = 0
+            for team, (origin, angles) in spawns.items():
+                x = -724 if team == "allies" else -724 + case["separation"]
+                yaw = 45 if team == "allies" else 135
+                if angles != (0, yaw, 0) or (team, "0") not in states.findall(log):
+                    raise AssertionError(f"Expected a live {team} spawn facing {yaw}\n{evidence}")
+                if origin == (x, -616, 65.125):
+                    continue
+                if abs(origin[0] - x) != 48 or abs(origin[1] + 616) != 48 or abs(origin[2] - 33.125) > 1:
+                    raise AssertionError(f"Unexpected {team} fallback at {origin}\n{evidence}")
+                offsets += 1
+            if offsets != 1:
+                raise AssertionError(f"Expected one nearby spawn\n{evidence}")
         elif case.get("neutral"):
             if "TEAM_SPAWN starts 26" not in log:
                 raise AssertionError(f"{case['name']}: team starts were not removed\n{evidence}")
