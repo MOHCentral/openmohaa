@@ -4832,6 +4832,10 @@ void ScriptThread::EventRegisterCommand(Event *ev)
     ScriptThreadLabel scriptLabel;
 
     scriptLabel.SetThread(ev->GetValue(2));
+    if (!scriptLabel.IsSet()) {
+        ev->AddInteger(0);
+        return;
+    }
 
     name.tolower();
     m_scriptCmds.addKeyValue(name) = scriptLabel;
