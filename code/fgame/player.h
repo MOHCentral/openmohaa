@@ -291,6 +291,7 @@ private:
     teamtype_t             dm_team;
     class SafePtr<DM_Team> current_team;
     float                  m_fTeamSelectTime;
+    float                  m_fSpawnpointRetryTime = 0.0f;
     class PlayerStart     *m_pLastSpawnpoint;
 
     //
@@ -885,6 +886,7 @@ public:
     void KilledPlayerInDeathmatch(Player *killed, meansOfDeath_t meansofdeath);
     void SetStopwatch(int iDuration, stopWatchType_t type = SWT_NORMAL);
     void BeginTempSpectator(void);
+    void WaitForSpawnpoint(void);
     void EndSpectator(void);
 
     PlayerStart *GetLastSpawnpoint() const { return m_pLastSpawnpoint; }
@@ -921,6 +923,7 @@ public:
     void  CancelInvulnerable();
     void  InitInvulnerable();
     void  TickTeamSpawn();
+    void  RetrySpawnpoint();
     bool  ShouldForceSpectatorOnDeath() const;
     bool  HasVehicle() const override;
     void  setContentsSolid() override;
