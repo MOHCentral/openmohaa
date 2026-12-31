@@ -4561,8 +4561,12 @@ void ScriptThread::AddObjective(int index, int status, str text, Vector location
 
 void ScriptThread::SetCurrentObjective(int iObjective, int iTeam)
 {
-    // An explicit script selection supersedes a live TOWObjective for that team.
-    g_TOWObjectiveMan.ClearCurrentObjective(iObjective == -1 ? TEAM_NONE : iTeam);
+    // Global selections write only the global location. Reset clears all three.
+    if (iObjective == -1) {
+        g_TOWObjectiveMan.ClearCurrentObjective(TEAM_NONE);
+    } else if (iTeam != TEAM_NONE) {
+        g_TOWObjectiveMan.ClearCurrentObjective(iTeam);
+    }
     gi.setConfigstring(CS_CURRENT_OBJECTIVE, va("%i", iObjective));
 
     if (iObjective == -1) {
