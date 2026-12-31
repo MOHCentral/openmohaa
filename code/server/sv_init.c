@@ -874,6 +874,7 @@ void SV_SpawnServer( const char *server, qboolean loadgame, qboolean restart, qb
 						// when we get the next packet from a connected client,
 						// the new gamestate will be sent
 						svs.clients[ i ].state = CS_CONNECTED;
+						SV_ResetPingKick( &svs.clients[ i ] );
 					}
 				}
 				else
@@ -1070,6 +1071,7 @@ void SV_Init (void)
 	sv_dlRate = Cvar_Get("sv_dlRate", "100", CVAR_ARCHIVE | CVAR_SERVERINFO);
 	sv_minPing = Cvar_Get( "sv_minPing", "0", CVAR_ARCHIVE | CVAR_SERVERINFO );
 	sv_maxPing = Cvar_Get( "sv_maxPing", "0", CVAR_ARCHIVE | CVAR_SERVERINFO );
+	SV_InitPingKick();
 	// Flood protect causes some annoyance like when trying to reload the weapon while checking scores
 	// so it's disabled by default.
 
