@@ -110,8 +110,10 @@ namespace
 
 void BotController::RecordCoverDamage(const Event& ev)
 {
+    const auto& ps = controlledEnt->client->ps;
     if (!m_pEnemy || ev.GetEntity(1) != m_pEnemy || cover.moveUntil || cover.holdUntil
-        || controlledEnt->IsDead() || (controlledEnt->flags & FL_GODMODE) || ev.GetFloat(2) <= 0.0f) {
+        || controlledEnt->IsDead() || (controlledEnt->flags & FL_GODMODE) || ev.GetFloat(2) <= 0.0f
+        || level.playerfrozen || ps.pm_type != PM_NORMAL || (ps.pm_flags & (PMF_NO_MOVE | PMF_TURRET))) {
         return;
     }
 
@@ -135,10 +137,12 @@ void BotController::StopCombatCover()
 
 bool BotController::UpdateCombatCover(Weapon *weapon, bool canReact)
 {
+    const auto& ps = controlledEnt->client->ps;
     if (!CoverEnabled() || cover.threat != m_pEnemy || !weapon
         || (weapon->GetFireType(FIRE_PRIMARY) != FT_BULLET && weapon->GetFireType(FIRE_PRIMARY) != FT_PROJECTILE)
         || !weapon->HasAmmo(FIRE_PRIMARY) || controlledEnt->GetLadder() || controlledEnt->GetVehicle()
-        || controlledEnt->GetTurret()) {
+        || controlledEnt->GetTurret() || level.playerfrozen || ps.pm_type != PM_NORMAL
+        || (ps.pm_flags & (PMF_FROZEN | PMF_NO_MOVE | PMF_TURRET))) {
         if (cover.threat || cover.moveUntil || cover.holdUntil) {
             StopCombatCover();
         }

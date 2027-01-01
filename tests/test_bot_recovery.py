@@ -54,7 +54,7 @@ def run_server(args, root):
         command, cwd=root, env={**os.environ, "HOME": str(home)},
         stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
     ) as proc:
-        deadline = time.monotonic() + 75
+        deadline = time.monotonic() + 100
         try:
             while time.monotonic() < deadline and proc.poll() is None:
                 output = log.read_text(errors="replace")
@@ -112,6 +112,17 @@ def verify(output):
     backtracking = samples(output, "backtracking", 25)
     assert any(y > 848 for _, y, _ in backtracking[:9]), "Backtracking did not trigger a clear sidestep"
     assert any(x > 280 for x, _, _ in backtracking), "Bot did not rejoin the path after backtracking"
+
+    wide = samples(output, "wide", 220)
+    wide_x = [point[0] for point in wide]
+    wide_y = [point[1] for point in wide]
+    assert 570 < max(wide_x[:110]) < 590, "Bot did not hit the dynamic pocket front wall"
+    assert min(wide_x[20:115]) > 516, "Bot escaped the dynamic pocket before retry cycle 1"
+    assert min(wide_x[115:]) < 490, "Bot did not take a wide retreat out of the dynamic pocket after cooldown"
+    assert max(wide_x[115:]) > 730 and max(wide_y[115:]) > 80, (
+        f"Bot did not route around the dynamic pocket to reach its goal "
+        f"(min_x={min(wide_x[115:]):.1f}, max_x={max(wide_x[115:]):.1f}, max_y={max(wide_y[115:]):.1f})"
+    )
 
 
 if __name__ == "__main__":

@@ -1445,6 +1445,7 @@ void BotController::ChoosePrimaryWeapon(void)
 
 void BotController::Spawned(void)
 {
+    movement.ResetRecovery();
     StopCombatCover();
     cover.nextSearch = 0;
     ClearEnemy();

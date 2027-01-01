@@ -41,6 +41,18 @@ main:
     waitthread oscillate local.bot
     waitthread sample "backtracking" local.bot 25
 
+    // A dynamic pocket defeats the initial 48u steps; after cooldown, the wider 128u retreat
+    // exits the pocket and lets the bot route around the obstacle to its goal.
+    waitthread reset local.bot (540 -150 -134)
+    local.goal.origin = (760 100 -134)
+    local.wfront = waitthread wall (600 -150 -180) ( -4 -30 0 ) (4 30 160)
+    local.wnear = waitthread wall (558 -180 -180) ( -42 -4 0 ) (42 4 160)
+    local.wfar = waitthread wall (558 -120 -180) ( -42 -4 0 ) (42 4 160)
+    waitthread sample "wide" local.bot 220
+    local.wfront remove
+    local.wnear remove
+    local.wfar remove
+
     println "BOT_RECOVERY_DONE"
 end
 
