@@ -52,6 +52,12 @@ main:
     local.bot freezecontrols 1
     local.bot.origin = local.start
     local.bot.velocity = (0 0 0)
+    if (local.scenario == "glued")
+    {
+        local.anchor = spawn script_origin
+        local.anchor.origin = local.start
+        local.bot glue local.anchor 0
+    }
     if (local.scenario == "reachable")
         local.bot setspeed 0.5
     else

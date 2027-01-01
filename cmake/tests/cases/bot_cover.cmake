@@ -3,7 +3,7 @@ if(NOT UNIX OR NOT OPENMOHAA_TEST_GAME_DATA OR NOT IS_DIRECTORY "${OPENMOHAA_TES
     return()
 endif()
 
-foreach(scenario IN ITEMS reachable blocked default)
+foreach(scenario IN ITEMS reachable blocked default glued)
     add_test(NAME "bot_cover_${scenario}" COMMAND "${CMAKE_COMMAND}"
         "-DBOT_SERVER=$<TARGET_FILE:${SERVER_BINARY}>"
         "-DBOT_GAME=$<TARGET_FILE:${GAME_MODULE_BINARY_BASEGAME}>"

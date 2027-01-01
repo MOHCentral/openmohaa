@@ -48,6 +48,7 @@ public:
     ~BotMovement();
 
     void SetControlledEntity(Player *newEntity);
+    void ResetRecovery();
 
     void MoveThink(usercmd_t& botcmd, BotRotation& rotation);
     bool ShouldAvoidLadder(const Entity *ladder) const;
@@ -132,6 +133,7 @@ private:
         int    nextSample     = 0;
         int    stalledSamples = 0;
         int    attempts       = 0;
+        int    cycles         = 0;
         int    stepUntil      = 0;
         int    retryAt        = 0;
     } m_recovery;
@@ -173,6 +175,7 @@ public:
     BotRotation();
 
     void SetControlledEntity(Player *newEntity);
+    void ResetRecovery();
 
     void          TurnThink(usercmd_t& botcmd, usereyes_t& eyeinfo);
     const Vector& GetTargetAngles() const;

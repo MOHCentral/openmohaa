@@ -26,6 +26,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "misc.h"
 #include "navigation_recast_load.h"
 
+#include <cmath>
+
 static int maxFallHeight = 400;
 
 static constexpr int   LADDER_STALL_TIME        = 2000;
@@ -34,6 +36,7 @@ static constexpr float LADDER_PROGRESS_DISTANCE = 8.0f;
 
 static constexpr int   RECOVERY_SAMPLE_INTERVAL = 1000;
 static constexpr int   RECOVERY_STEP_TIME       = 750;
+static constexpr int   RECOVERY_WIDE_STEP_TIME  = 1250;
 static constexpr int   RECOVERY_RETRY_DELAY     = 3000;
 static constexpr int   RECOVERY_MAX_ATTEMPTS    = 3;
 static constexpr float RECOVERY_STEP_DISTANCE   = 48.0f;
@@ -68,7 +71,12 @@ void BotMovement::SetControlledEntity(Player *newEntity)
     m_bAutoCrouched  = false;
     m_pLadder        = nullptr;
     m_pFailedLadder  = nullptr;
-    m_recovery       = {};
+    ResetRecovery();
+}
+
+void BotMovement::ResetRecovery()
+{
+    m_recovery = {};
 }
 
 void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
@@ -147,8 +155,9 @@ void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
         botRecovery->integer && m_iTempAwayState != 2 && m_pPath->GetNodeCount() && !m_pPath->IsQuerying();
     if (recoverStalls) {
         m_iTempAwayState = 0;
-    } else if (!botRecovery->integer && (m_recovery.lastThink >= 0 || m_recovery.attempts)) {
-        m_recovery = {};
+    } else if (!botRecovery->integer
+               && (m_recovery.lastThink >= 0 || m_recovery.attempts || m_recovery.cycles || m_recovery.retryAt)) {
+        ResetRecovery();
     }
 
     vDelta = m_pPath->GetCurrentDelta();
@@ -296,7 +305,10 @@ void BotMovement::MoveThink(usercmd_t& botcmd, BotRotation& rotation)
     vWishDir = CalculateRelativeWishDirection(m_vCurrentDir);
 
     // Forward to the specified direction
-    const int moveScale = recoveryMove == RecoveryMove::Step ? 64 : 127;
+    const bool wideRecoveryStep =
+        recoveryMove == RecoveryMove::Step
+        && Vector::DistanceSquared(m_recovery.stepTarget, m_recovery.lastOrigin) > Square(64.0f);
+    const int moveScale = recoveryMove == RecoveryMove::Step ? (wideRecoveryStep ? 127 : 64) : 127;
     float     x         = vWishDir.x * moveScale;
     float     y         = -vWishDir.y * moveScale;
 
@@ -326,7 +338,7 @@ BotMovement::RecoveryMove BotMovement::UpdateStallRecovery(Vector& delta)
     const auto&   ps     = controlledEntity->client->ps;
 
     if (Vector::DistanceSquared(m_recovery.destination, m_vTargetPos) > Square(32)) {
-        m_recovery             = {};
+        ResetRecovery();
         m_recovery.destination = m_vTargetPos;
     }
 
@@ -336,9 +348,13 @@ BotMovement::RecoveryMove BotMovement::UpdateStallRecovery(Vector& delta)
         return RecoveryMove::FollowPath;
     }
 
-    if (now < m_recovery.retryAt) {
-        ClearMove();
-        return RecoveryMove::Wait;
+    if (m_recovery.retryAt) {
+        if (now < m_recovery.retryAt) {
+            ClearMove();
+            return RecoveryMove::Wait;
+        }
+        m_recovery.retryAt  = 0;
+        m_recovery.attempts = 0;
     }
 
     // Restart progress sampling after pauses or ladder traversal.
@@ -369,10 +385,11 @@ BotMovement::RecoveryMove BotMovement::UpdateStallRecovery(Vector& delta)
         const bool stalled = backtracking || travel.lengthSquared() <= Square(blocked ? 32 : 16);
 
         // Restore the attempt budget after sustained travel beyond the blocked area.
-        if (!stalled && m_recovery.attempts
+        if (!stalled && (m_recovery.attempts || m_recovery.cycles)
             && Vector::DistanceSquared(origin, m_recovery.firstAttemptOrigin) > Square(96)
             && Vector::DistanceSquared(m_recovery.lastOrigin, m_recovery.firstAttemptOrigin) > Square(96)) {
             m_recovery.attempts = 0;
+            m_recovery.cycles   = 0;
         }
 
         m_recovery.previousOrigin = m_recovery.lastOrigin;
@@ -384,12 +401,13 @@ BotMovement::RecoveryMove BotMovement::UpdateStallRecovery(Vector& delta)
         }
 
         if (m_recovery.attempts >= RECOVERY_MAX_ATTEMPTS) {
+            ++m_recovery.cycles;
             m_recovery.retryAt = now + RECOVERY_RETRY_DELAY;
             ClearMove();
             return RecoveryMove::Wait;
         }
 
-        if (!m_recovery.attempts) {
+        if (!m_recovery.attempts && !m_recovery.cycles) {
             m_recovery.firstAttemptOrigin = origin;
         }
 
@@ -398,19 +416,45 @@ BotMovement::RecoveryMove BotMovement::UpdateStallRecovery(Vector& delta)
             forward = CalculateDir(m_vTargetPos - origin);
         }
         const Vector left(-forward.y, forward.x, 0);
-        const Vector directions[] = {left, -left, -forward};
 
         m_recovery.stepTarget = origin;
-        for (size_t i = 0; i < ARRAY_LEN(directions); ++i) {
-            const Vector& direction = directions[(i + m_recovery.attempts) % ARRAY_LEN(directions)];
-            const Vector  target    = origin + direction * RECOVERY_STEP_DISTANCE;
-            if (direction != vec_zero && CanTakeRecoveryStep(target)) {
-                m_recovery.stepTarget = target;
-                break;
+        int stepTime          = RECOVERY_STEP_TIME;
+        if (m_recovery.cycles == 0) {
+            const Vector directions[] = {left, -left, -forward};
+            for (size_t i = 0; i < ARRAY_LEN(directions); ++i) {
+                const Vector& direction = directions[(i + m_recovery.attempts) % ARRAY_LEN(directions)];
+                const Vector  target    = origin + direction * RECOVERY_STEP_DISTANCE;
+                if (direction != vec_zero && CanTakeRecoveryStep(target)) {
+                    m_recovery.stepTarget = target;
+                    break;
+                }
+            }
+        } else {
+            Vector backLeft  = left - forward;
+            Vector backRight = -left - forward;
+            backLeft.normalize();
+            backRight.normalize();
+            const Vector directions[] = {left, -left, backLeft, backRight, -forward};
+            const float  distances[]  = {128.0f, 96.0f, RECOVERY_STEP_DISTANCE};
+            bool         found        = false;
+            for (float distance : distances) {
+                for (size_t i = 0; i < ARRAY_LEN(directions); ++i) {
+                    const Vector& direction = directions[(i + m_recovery.attempts) % ARRAY_LEN(directions)];
+                    const Vector  target    = origin + direction * distance;
+                    if (direction != vec_zero && CanTakeRecoveryStep(target)) {
+                        m_recovery.stepTarget = target;
+                        stepTime              = RECOVERY_WIDE_STEP_TIME;
+                        found                 = true;
+                        break;
+                    }
+                }
+                if (found) {
+                    break;
+                }
             }
         }
         ++m_recovery.attempts;
-        m_recovery.stepUntil = now + RECOVERY_STEP_TIME;
+        m_recovery.stepUntil = now + stepTime;
     }
 
     const Vector stepDelta     = m_recovery.stepTarget - origin;
@@ -435,6 +479,7 @@ BotMovement::RecoveryMove BotMovement::UpdateStallRecovery(Vector& delta)
     parameters.fallHeight = maxFallHeight;
     m_pPath->FindPath(origin, m_vTargetPos, parameters);
     if (!m_pPath->GetNodeCount() && !m_pPath->IsQuerying()) {
+        ++m_recovery.cycles;
         m_recovery.retryAt = now + RECOVERY_RETRY_DELAY;
         ClearMove();
     }
@@ -452,10 +497,13 @@ bool BotMovement::CanTakeRecoveryStep(const Vector& target) const
         return false;
     }
 
-    // Check for walkable ground along the short sweep as well as at its end.
-    const Vector feet[] = {(start + end) * 0.5f, end};
-    for (const Vector& point : feet) {
-        const auto ground = G_Trace(
+    // Check for walkable ground at regular intervals along the sweep as well as at its end.
+    const Vector sweep    = end - start;
+    const float  distance = sweep.lengthXY();
+    const int    samples  = Q_max(2, static_cast<int>(std::ceil(distance / RECOVERY_STEP_DISTANCE)));
+    for (int i = 1; i <= samples; ++i) {
+        const Vector point  = start + sweep * (static_cast<float>(i) / samples);
+        const auto   ground = G_Trace(
             point, mins, maxs, point - Vector(0, 0, STEPSIZE + 1),
             controlledEntity, MASK_PLAYERSOLID, true, "Bot recovery"
         );
